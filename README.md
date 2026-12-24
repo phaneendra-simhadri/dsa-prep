@@ -5,10 +5,10 @@ A study app for data structures and algorithms in Python, from zero to contest l
 ## Open it
 
 1. On the GitHub page, choose **Code**, then **Download ZIP**.
-2. Extract the ZIP. On Windows, right-click it and choose **Extract All**.
+2. Extract the ZIP before you open anything in it. On Windows, right-click it and choose **Extract All**.
 3. Open the new folder and double-click `index.html`.
 
-There is nothing to install. Any up-to-date browser works.
+There is nothing to install. It is tested in Chrome and Edge, and other up-to-date browsers should work too.
 
 ## How a day works
 
