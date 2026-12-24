@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Skyline interface tests</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--
+  Opens the app in frames of different widths, visits every page and uses every control.
+  Serve the folder and open this page under an address you do not study on, because the tests need empty storage:
+    python -m http.server 8765 --bind 127.0.0.1        then  http://127.0.0.1:8765/tests/ui.html
+  They refuse to run where progress is saved, and they clean up after themselves.
+-->
+<style>
+body{font:16px/1.5 system-ui,sans-serif;margin:24px;max-width:1300px}pre{white-space:pre-wrap;background:#f1f4fd;padding:12px;border-radius:8px}iframe{border:1px solid #aab4d4;display:block;margin:12px 0;background:#fff}
+</style>
+</head>
+<body>
+<h1>Skyline interface tests</h1>
+<p id="state">Starting</p>
+<pre id="out"></pre>
+<div id="frames"></div>
+<script>
+'use strict';
+const T = window.T = { out: {}, busy: '' }, host = document.getElementById('frames'), KEY = 'skyline.v1';
+const pause = () => new Promise(ok => { const c = new MessageChannel(); c.port1.onmessage = ok; c.port2.postMessage(0); });   // lets events run, also in a background tab
+const settle = async n => { for (let i = 0; i < (n || 4); i++) await pause(); };
+const fail = (log, what, where) => { const e = log.get(what); if (e) { e.n++; if (e.where.length < 3 && !e.where.includes(where)) e.where.push(where); } else log.set(what, { n: 1, where: [where] }); };
+const report = log => [...log].map(([what, e]) => `${e.n} x ${what}   (${e.where.join(', ')})`);
+
+/* ---------- opening the app ---------- */
+/** The browser may keep old copies of the scripts, so fetch each one anew before the first test. */
+const fresh = async () => { const page = await (await fetch('../index.html', { cache: 'reload' })).text(); await Promise.all([...page.matchAll(/(?:src|href)="((?:js|css)\/[^"]+)"/g)].map(m => fetch('../' + m[1], { cache: 'reload' }).then(r => r.text()))); return page; };
+T.open = async (width, height, theme, account) => {
+  const page = await (T.page = T.page || fresh()), f = document.createElement('iframe'), loaded = new Promise(ok => { f.onload = () => { if (f.started) ok(); }; }); f.style.width = width + 'px'; f.style.height = (height || 800) + 'px';
+  if (account) { host.append(f); const W = f.contentWindow; W.document.open(); f.started = true; W.claude = account.claude(); W.document.write(page.replace(/(src|href)="(js|css)\//g, '$1="../$2/')); W.document.close(); }   // written into the frame, so that the stand-in is there before the app starts
+  else { f.started = true; f.src = '../index.html?t=' + Math.random(); host.append(f); }
+  await loaded; if (!!account !== !!f.contentWindow.claude) throw new Error('the stand-in for claude.ai got lost');
+  const W = f.contentWindow, D = W.document, A = W.DR.app; W.errors = []; W.addEventListener('error', e => W.errors.push(e.message)); W.addEventListener('unhandledrejection', e => W.errors.push('promise: ' + (e.reason && e.reason.message || e.reason))); const old = W.console.error; W.console.error = (...a) => { W.errors.push(a.map(x => x && x.message || String(x)).join(' ')); old.apply(W.console, a); };
+  D.addEventListener('click', e => { const a = e.target.closest('a[target=_blank]'); if (a) e.preventDefault(); }, true);   // never leave the page
+  const css = D.createElement('style'); css.textContent = '*,*::before,*::after{transition:none!important;animation:none!important}'; D.head.append(css); if (theme) D.documentElement.dataset.theme = theme;
+  await D.fonts.ready; f.app = A; f.w = W; f.d = D;
+  f.go = hash => { A.route = A.parse('#' + hash); A.render(); return D.getElementById('page'); };
+  f.$ = s => D.querySelector(s); f.$$ = s => [...D.querySelectorAll(s)];
+  f.click = s => { const el = typeof s === 'string' ? f.$(s) : s; if (!el) throw new Error('nothing to click: ' + s); if (el.disabled) throw new Error('disabled: ' + s); el.click(); return el; };
+  f.set = (s, value) => { const el = f.$(s); if (!el) throw new Error('no field: ' + s); if (el.type === 'checkbox') el.checked = value; else el.value = value; el.dispatchEvent(new W.Event('input', { bubbles: true })); el.dispatchEvent(new W.Event('change', { bubbles: true })); return el; };
+  return f;
+};
+
+/** About `days` days of believable progress, the same every time. */
+T.progress = (DR, days, goal) => {
+  const E = DR.engine; let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647, today = E.today(), cfg = Object.assign(E.defaults(), { goal, begun: E.add(today, -days) }), st = { cfg, p: {}, t: {}, d: {}, n: {} }; let at = Date.now() - days * 864e5;
+  for (let i = -days; i <= 0; i++) {
+    const day = E.add(today, i), plan = E.todayPlan(st, cfg, day); if (i < 0 && rnd() < 0.1) continue; if (i < 0 && rnd() < 0.03) { st.d[day] = { entries: [], off: 1 }; continue; }
+    const n = i === 0 ? Math.min(2, plan.items.length) : rnd() < 0.75 ? plan.items.length : Math.ceil(plan.items.length * rnd()), rec = { entries: [], goal: { n: plan.items.length, m: plan.minutes } };
+    for (const x of plan.items.slice(0, n)) { const box = x.kind === 'learn' || x.kind === 'recall' ? 't' : 'p', prev = st[box][x.id] || null, r = rnd(), g = x.kind === 'solve' ? (r < .12 ? 1 : r < .4 ? 2 : r < .85 ? 3 : 4) : (r < .06 ? 1 : r < .2 ? 2 : r < .75 ? 3 : 4), m = Math.max(3, Math.round(x.m * (0.7 + rnd() * 0.8))); st[box][x.id] = E.rate(prev, g, day, cfg, m); rec.entries.push({ id: x.id, kind: x.kind, g, m, e: x.m, prev, at: at += 6e5 }); }
+    if (rnd() < 0.12) rec.entries.push({ id: rnd() < .5 ? 'patterns' : 'bugs', kind: 'drill', ok: 5 + Math.floor(rnd() * 3), n: 8, m: 4, at: at += 6e5 }); st.d[day] = rec;
+  }
+  const docs = { cfg: Object.assign({ u: at }, cfg) }; for (const b of ['p', 't', 'd']) for (const k in st[b]) docs[b + '~' + k] = Object.assign({ u: at }, st[b][k]); docs['n~two-sum'] = { text: 'Check first, then store, or [3,3] with target 6 breaks.', u: at };
+  return JSON.stringify({ app: 'skyline', version: 1, docs });
+};
+
+/* ---------- looking at a page ---------- */
+const rgba = s => { const m = /rgba?\(([\d.]+)[, ]+([\d.]+)[, ]+([\d.]+)(?:[,/ ]+([\d.]+))?\)/.exec(s); return m ? [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]] : null; };
+const over = (a, b) => { const k = a[3]; return [0, 1, 2].map(i => a[i] * k + b[i] * (1 - k)).concat(1); };
+const light = c => { const f = c.slice(0, 3).map(x => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }); return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]; };
+const contrast = (a, b) => { const x = light(a), y = light(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+const label = el => (el.tagName.toLowerCase() + (typeof el.className === 'string' && el.className ? '.' + el.className.trim().split(/\s+/).join('.') : '')).slice(0, 60);
+/** Everything that is wrong with the page that is open in frame `f`. */
+T.inspect = (f, where, log, o) => {
+  const D = f.d, W = f.w, root = D.documentElement, wide = root.clientWidth, opt = o || {}, page = opt.root || D.getElementById('page');
+  if (!page || !page.textContent.trim()) return fail(log, 'empty page', where); if (/failed to load/.test(page.textContent)) fail(log, 'page failed: ' + page.textContent.slice(0, 160), where);
+  for (const e of W.errors.splice(0)) fail(log, 'error: ' + e, where); const bar = D.querySelector('.rail'); if (bar && bar.scrollWidth > bar.clientWidth + 1) fail(log, `the top bar is ${bar.scrollWidth - bar.clientWidth}px too wide`, where); const text = page.textContent; for (const bad of ['undefined', 'NaN', '[object', 'null ', 'Infinity']) if (text.includes(bad)) fail(log, `"${bad}" in the text: ${text.slice(Math.max(0, text.indexOf(bad) - 40), text.indexOf(bad) + 30).replace(/\s+/g, ' ')}`, where);
+  if (root.scrollWidth > wide) fail(log, `page scrolls sideways by ${root.scrollWidth - wide}`, where); if (opt.quick) return;
+  const ids = new Set(); for (const el of D.querySelectorAll('#app [id]')) { if (ids.has(el.id)) fail(log, 'id used twice: ' + el.id, where); ids.add(el.id); }
+  const words = [];
+  const walk = (el, clip, bg, op, svg, room, outer) => {
+    const s = W.getComputedStyle(el); if (s.display === 'none' || s.visibility === 'hidden' || !el.checkVisibility()) return; const r = el.getBoundingClientRect(), name = label(el);
+    if (!svg && !clip && r.width > 0 && r.right > wide + 1) fail(log, `sticks out on the right: ${name}`, where);
+    if (outer && s.position === 'absolute' && (r.bottom <= outer.box.top + 2 || r.top >= outer.box.bottom - 2 || r.left >= outer.box.right - 2 || r.right <= outer.box.left + 2)) bg = outer.bg;   // stands outside of its parent
+    let now = bg; const own = rgba(s.backgroundColor); if (s.backgroundImage !== 'none' && !svg) now = /linear-gradient/.test(s.backgroundImage) && (rgba(s.backgroundImage) || [6, 11, 34]).slice(0, 3).concat(1) || now; else if (own && own[3] > 0) now = over(own, bg); const o2 = op * +s.opacity;
+    const inner = clip || s.overflowX !== 'visible', seen = s.overflowX !== 'visible' && !svg ? { left: Math.max(room.left, r.left), right: Math.min(room.right, r.right), top: Math.max(room.top, r.top), bottom: Math.min(room.bottom, r.bottom) } : room; let hasText = false; for (const n of el.childNodes) if (n.nodeType === 3 && n.data.trim()) hasText = true;
+    if (hasText && r.width > 1 && !el.closest('.sr')) {
+      const size = parseFloat(s.fontSize);
+      if (!svg) {
+        if (size < 13 && el.tagName !== 'SUP') fail(log, `text of ${size}px: ${name}`, where);
+        const c = rgba(s.color); if (c && !el.closest(':disabled,.skip')) { const k = contrast(over([c[0], c[1], c[2], c[3] * o2], now), now), big = size >= 24 || (size >= 18.66 && +s.fontWeight >= 700); if (k < (big ? 3 : 4.5)) fail(log, `contrast ${k.toFixed(1)}: ${label(el.parentElement)} > ${name}`, where + ' "' + el.textContent.trim().slice(0, 24) + '"'); }
+        if (el.scrollWidth > el.clientWidth + 1 && el.clientWidth && s.overflowX !== 'visible' && s.overflowX !== 'auto' && s.overflowX !== 'scroll' && s.webkitLineClamp === 'none') fail(log, `text is cut off: ${name} "${el.textContent.trim().slice(0, 30)}"`, where);
+      }
+      if (!opt.noOverlap && !el.closest('#tip,.rail,.tabs,.jumps,.go-bar,[aria-hidden=true] .far,.city')) { const range = D.createRange(); for (const n of el.childNodes) if (n.nodeType === 3 && n.data.trim()) { range.selectNodeContents(n); for (const q0 of range.getClientRects()) { const q = { left: Math.max(q0.left, seen.left), right: Math.min(q0.right, seen.right), top: Math.max(q0.top, seen.top), bottom: Math.min(q0.bottom, seen.bottom) }; if (q.right - q.left > 1 && q.bottom - q.top > 1) words.push([q, el]); } } }
+    }
+    if (/^(BUTTON|A|INPUT|SELECT|TEXTAREA|SUMMARY)$/.test(el.tagName) && r.width && r.height) {
+      const inline = s.display === 'inline', least = wide < 1000 ? 44 : 32; if (!inline && r.height < least - 0.5 && !el.closest('.tower,.city,.skip,pre,.file,.check')) fail(log, `only ${Math.round(r.height)}px high: ${name}`, where); if (!inline && r.width < 24) fail(log, `only ${Math.round(r.width)}px wide: ${name}`, where);
+      const said = (el.getAttribute('aria-label') || el.textContent || '').trim() || (el.labels && [...el.labels].map(x => x.textContent).join('').trim()) || el.title; if (!said) fail(log, `no name for screen readers: ${name}`, where);
+    }
+    for (const c of el.children) walk(c, inner, now, o2, svg || el.tagName.toLowerCase() === 'svg', seen, { box: r, bg });
+  };
+  const base = rgba(W.getComputedStyle(D.body).backgroundColor) || [255, 255, 255, 1]; walk(opt.root || D.getElementById('app'), false, base, 1, false, { left: 0, right: wide, top: -1e9, bottom: 1e9 });
+  if (!opt.noOverlap) { words.sort((a, b) => a[0].top - b[0].top); for (let i = 0; i < words.length; i++) for (let j = i + 1; j < words.length && words[j][0].top < words[i][0].bottom - 3; j++) { const [a, x] = words[i], [b, y] = words[j]; if (x === y || x.contains(y) && x.tagName === 'P' || y.contains(x) && y.tagName === 'P') continue; const w = Math.min(a.right, b.right) - Math.max(a.left, b.left), h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top); if (w > 3 && h > 5) fail(log, `text on text: ${label(x)} "${x.textContent.trim().slice(0, 18)}" and ${label(y)} "${y.textContent.trim().slice(0, 18)}"`, where); } }
+};
+
+const PAGES = ['today', 'calendar', 'path', 'practice', 'problems', 'progress', 'reference', 'plan', 'more'];
+/** Every page and lesson, at several widths and in both themes. */
+T.layout = async (o) => {
+  const opt = Object.assign({ widths: [360, 720, 1000, 1280], themes: ['light', 'dark'], days: 70, goal: 2, lessons: true }, o), log = new Map(); let pages = 0;
+  for (const theme of opt.themes) for (const w of opt.widths) {
+    const f = await T.open(w, 800, theme), E = f.w.DR.engine; T.busy = `layout ${w} ${theme}`; if (opt.days === null) { T.inspect(f, `${w} ${theme} setup`, log); pages++; f.remove(); continue; }
+    f.w.DR.store.restore(T.progress(f.w.DR, opt.days, opt.goal)); await settle();
+    for (const p of PAGES.concat(opt.lessons ? f.w.DR.lessons.map(l => 't-' + l.id) : [], ['p-two-sum', 'p-linked-list-cycle', 'p-n-queens', 'p-count-of-smaller-numbers-after-self'])) { f.go(p); T.inspect(f, `${w} ${theme} #${p}`, log); pages++; if (pages % 6 === 0) await pause(); }
+    void E; f.remove();
+  }
+  return { pages, problems: report(log) };
+};
+/** Every single problem page, for errors only. */
+T.problems = async width => { const log = new Map(), f = await T.open(width || 360, 800); f.w.DR.store.restore(T.progress(f.w.DR, 70, 4)); let n = 0; for (const p of f.w.DR.problems) { T.busy = 'problem ' + ++n; f.go('p-' + p.s); T.inspect(f, p.s, log, { quick: true }); const a = f.$('a.btn[target=_blank]'); if (!a || a.href !== `https://leetcode.com/problems/${p.s}/`) fail(log, 'wrong LeetCode link', p.s); if (n % 10 === 0) await pause(); } f.remove(); return { pages: n, problems: report(log) }; };
+
+/** Every dry run, every example, every step: nothing sticks out, and the buttons stay where they are. */
+T.scenes = async widths => {
+  const log = new Map(); let runs = 0, steps = 0, asked = 0;
+  for (const w of widths || [360, 1280]) {
+    const f = await T.open(w, 900), DR = f.w.DR, A = f.app; DR.store.restore(T.progress(DR, 3, 2)); await settle();
+    for (const L of DR.lessons) for (let i = 0; i < (L.viz || []).length; i++) {
+      const id = L.viz[i], s = DR.scenes[id], where = `${w} ${id}`; T.busy = 'scene ' + where; (A.ui.run = A.ui.run || {})[L.id] = i; const root = (f.go('t-' + L.id), f.$('.run')), P = root._run; if (!P || P.id !== id) { fail(log, 'dry run did not start', where); continue; }
+      for (let t = -1; t < (s.try || []).length; t++) {
+        const pill = root.querySelector(`[data-r=try][data-i="${t}"]`); if (pill) pill.click(); else if (t >= 0) { fail(log, 'no button for an example', where); continue; } runs++; const tops = new Set();
+        for (let k = 0; k < P.frames.length; k++) {
+          if (k) root.querySelector('.run-bar [data-r=next]').click(); steps++; const top = root.getBoundingClientRect().top; tops.add(Math.round(root.querySelector('.run-bar').getBoundingClientRect().top - top)); const box = root.getBoundingClientRect();
+          if (P.i !== k) { fail(log, 'the step button does not step', where); break; } if (root.scrollWidth > root.clientWidth + 1) fail(log, 'dry run is wider than its box', where);
+          for (const el of root.querySelectorAll('.views .v:not(.graph) *:not(.scroll *)')) { const r = el.getBoundingClientRect(); if (r.width && (r.right > box.right + 1 || r.left < box.left - 1)) { fail(log, `sticks out: ${label(el)}`, where + ' step ' + k); break; } }
+          for (const el of root.querySelectorAll('.cell b,.span:not(.out) b,.grid td')) if (el.scrollWidth > (el.closest('.cell,.span,td').clientWidth || 999) + 2) { fail(log, `value does not fit: ${label(el)} "${el.textContent}"`, where + ' step ' + k); break; }
+          if (k && (k === P.frames.length - 1 || k % Math.max(2, Math.ceil(P.frames.length / 3)) === 0)) T.inspect(f, where + ' step ' + k, log, { root });
+          const said = root.querySelector('.say').textContent; if (!said.trim() || /undefined|NaN|\[object/.test(root.textContent)) fail(log, 'strange text: ' + said.slice(0, 60), where + ' step ' + k);
+        }
+        if (tops.size > 1) fail(log, `the buttons move by ${Math.max(...tops) - Math.min(...tops)}px`, `${where} example ${t}`);
+      }
+      const pred = root.querySelector('[data-r=predict]'); if (pred) {
+        root.querySelector('[data-r=first]:not(:disabled)') && root.querySelector('[data-r=first]').click(); pred.click(); let guard = 0, right = 0; while (P.i < P.frames.length - 1 && guard++ < 400) { root.querySelector('.run-bar [data-r=next]').click(); if (P.q) { asked++; const v = P.q.want, text = typeof v === 'number' && Math.abs(v) === Infinity ? (v < 0 ? '-inf' : 'inf') : DR.python(v); root.querySelector('[data-in=guess]').value = guard % 5 ? text : 'nope'; if (guard % 5) right++; root.querySelector('form.guess').requestSubmit(); if (P.q) { fail(log, 'the answer was not taken', where); break; } } } if (guard >= 400) fail(log, 'predict mode never ends', where); if (P.score[0] !== right) fail(log, `predict counted ${P.score[0]} instead of ${right}`, where); root.querySelector('[data-r=predict]').click();
+      }
+      for (const e of f.w.errors.splice(0)) fail(log, 'error: ' + e, where); await pause();
+    }
+    f.remove();
+  }
+  return { runs, steps, asked, problems: report(log) };
+};
+
+/** Can these tests fail? Break a page on purpose, one fault at a time, and see whether each fault is reported. */
+T.selfcheck = async () => {
+  const faults = [
+    ['contrast', '.run .say p{color:#1b2859!important}'], ['contrast', '.run .cell.s-now{color:#eef2ff!important}'], ['contrast', '#page .problem-facts,#page p{opacity:.3!important}'], ['contrast', '.span.s-win{color:#eef2ff!important}', 't-intervals', 2],
+    ['text on text', '.run .legend{margin-top:-30px!important}'], ['text on text', '.span b{position:static!important;margin-left:0!important}.track .span{left:10%!important}', 't-intervals', 6], ['text of 10px', '.run .legend{font-size:10px!important}'],
+    ['sticks out on the right', '.run{width:140%!important}'], ['page scrolls sideways', '#page{width:140%!important;overflow:visible!important}'], ['only 30px high', '.run-bar button{height:30px!important;min-height:0!important}'], ['text is cut off', '.run .say p{width:40px!important;overflow:hidden!important;white-space:nowrap!important}']
+  ]; const missed = [], f = await T.open(360, 900), DR = f.w.DR; DR.store.restore(T.progress(DR, 3, 2)); await settle();
+  for (const [want, css, page, steps] of faults) {
+    f.go(page || 't-two-pointers'); for (let i = 0; i < (steps || 0); i++) f.click('.run-bar [data-r=next]'); const clean = new Map(), broken = new Map(); T.inspect(f, 'before', clean); if (clean.size) missed.push('not clean before: ' + report(clean).join('; '));
+    const el = f.d.createElement('style'); el.textContent = css; f.d.head.append(el); T.inspect(f, 'after', broken); el.remove(); if (![...broken.keys()].some(k => k.startsWith(want))) missed.push(`${want} not reported for ${css}`);
+  }
+  f.remove(); return { faults: faults.length, missed };
+};
+
+/* ---------- using it ---------- */
+const eq = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`); }, ok = (x, what) => { if (!x) throw new Error(what); };
+T.actions = async width => {
+  const done = [], bad = [], f = await T.open(width || 1280, 800), DR = f.w.DR, A = f.app, E = DR.engine, S = DR.store, saved = []; A.save = (name, text) => { saved.push([name, text]); }; const plain = x => Array.isArray(x) ? x.map(plain) : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x).sort().filter(k => k !== 'u' && k !== 'gone' && x[k] !== null).map(k => [k, plain(x[k])])) : x, bare = x => JSON.stringify(plain(x));
+  const test = async (name, fn) => { T.busy = 'action: ' + name; try { await fn(); await settle(); if (f.w.errors.length) throw new Error('error: ' + f.w.errors.splice(0).join('; ')); done.push(name); } catch (e) { bad.push(`${name}: ${e.message}`); f.w.errors.length = 0; } }, h1 = () => f.$('h1').textContent, toast = () => (f.$('#toast p') || {}).textContent || '', undo = () => f.click('#toast [data-do=toast-action]');
+
+  await test('setup shows a plan for every goal', async () => { eq(f.$$('.card').length, 4, 'goals'); for (const g of [1, 4, 3, 2]) { f.click(`[data-do=set-goal][data-g="${g}"]`); eq(A.ui.setup.cfg.goal, g, 'goal'); ok(/\d{4}/.test(f.$('.go-bar p').textContent), 'no finish date for goal ' + g); eq(f.$$('.card.on').length, 1, 'cards marked'); } });
+  await test('setup: arrow keys choose a goal', async () => { const on = f.$('.card.on'); on.focus(); on.dispatchEvent(new f.w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); eq(A.ui.setup.cfg.goal, 3, 'goal after arrow'); f.click('[data-do=set-goal][data-g="2"]'); });
+  await test('setup: starting point, weekdays and weekends', async () => { f.click('[data-do=set-start][data-l="2"]'); eq(A.ui.setup.cfg.start, 2, 'start'); f.click('[data-do=set-goal][data-g="1"]'); eq(A.ui.setup.cfg.start, 1, 'start follows the goal'); f.click('[data-do=set-goal][data-g="2"]'); f.click('[data-do=set-min][data-k=day][data-m="45"]'); f.click('[data-do=set-min][data-k=end][data-m="0"]'); eq(A.ui.setup.cfg.minutes, [0, 45, 45, 45, 45, 45, 0], 'minutes'); f.click('[data-do=set-min][data-k=end][data-m="90"]'); f.click('[data-do=set-min][data-k=day][data-m="60"]'); });
+  await test('setup: a date that is too close offers changes that work', async () => { f.set('[data-change=target]', E.add(A.day, 90)); ok(f.$('.warn'), 'no warning'); const n = A.ui.fixes.length; ok(n >= 2, 'only ' + n + ' ideas'); const before = A.ui.setup.cfg; for (let i = 0; i < n; i++) { A.ui.setup.cfg = before; A.render(); f.click(`[data-do=fix][data-i="${i}"]`); ok(!f.$('.warn'), `idea ${i + 1} of ${n} does not solve it`); } A.ui.setup.cfg = before; A.render(); f.click('[data-do=no-target]'); eq(A.ui.setup.cfg.target, null, 'target'); });
+  await test('begin', async () => { f.click('[data-do=begin]'); await settle(); ok(A.state.cfg && A.state.cfg.begun === A.day, 'not started'); ok(f.$('.hero h1'), 'today is not shown'); ok(f.$('.city'), 'no city'); });
+  await test('first lesson: idea, quiz, rating', async () => {
+    const t = A.plan().items.find(x => x.kind === 'learn'); f.go('t-' + t.id); const L = E.lesson(t.id); L.quiz.forEach((q, i) => f.click(`[data-do=quiz][data-q="${i}"][data-k="${i ? q[2] : (q[2] + 1) % q[1].length}"]`)); eq(f.$('.q-sum b').textContent, `${L.quiz.length - 1} of ${L.quiz.length} right.`, 'quiz result'); f.click('[data-do=quiz-again]'); eq(f.$$('.opt:disabled').length, 0, 'quiz restarts');
+    f.click('.rate-btn.g3'); ok(A.state.t[t.id].S > 0, 'not saved'); ok(/comes back/.test(toast()), 'no message: ' + toast()); eq(A.plan().done, 1, 'done today'); f.click('[data-do=undo]'); ok(!A.state.t[t.id], 'undo leaves the card'); eq(A.plan().done, 0, 'done after undo'); f.click('.rate-btn.g3'); undo(); ok(!A.state.t[t.id], 'undo in the message'); f.click('.rate-btn.g4');
+  });
+  await test('templates: hide lines, show one, change template', async () => { f.go('t-binary-search'); const L = E.lesson('binary-search'); f.click('[data-do=gaps]'); const a = f.$$('.ln.gap').length; ok(a > 2, 'nothing hidden'); f.click('.ln.gap'); eq(f.$$('.ln.gap').length, a - 1, 'one line shown'); f.click('[data-do=gaps]'); ok(f.$$('.ln.gap').length > a, 'not all hidden'); f.click('[data-do=gaps]'); eq(f.$$('.ln.gap').length, 0, 'still hidden'); if (L.code.length > 1) { f.click('[data-do=tpl][data-i="1"]'); ok(f.$('.tpl .code').textContent.includes(L.code[1].py.split('\n')[0].trim()), 'other template'); } });
+  await test('today: open a problem, hints, stopwatch, rating, undo', async () => {
+    f.go('today'); const x = A.plan().items.find(i => i.kind === 'solve' && !i.entry), key = E.key(x), before = bare([A.state.p, A.state.t]); f.click(`[data-do=open-task][data-id="${key}"]`); for (let i = 0; i < 3; i++) f.click('[data-do=hint]'); ok(!f.$('[data-do=hint]'), 'more than three hints'); ok(/With help/.test(f.$('.note').textContent), 'no honesty note'); f.click('.work a.btn[data-do=leetcode]'); ok(A.timer.id === x.id && A.timer.from, 'stopwatch did not start'); f.click('.clock .tool'); ok(!A.timer.from, 'stopwatch did not stop');
+    f.set('[data-input=minutes]', '2x5'); eq(f.$('[data-input=minutes]').value, '25', 'minutes field'); f.click('.rate-btn.g2'); const c = A.state.p[x.id]; eq([c.log[0].g, c.log[0].m, c.last], [2, 25, A.day], 'card'); eq(E.diff(A.day, c.due) >= 2, true, 'comes back too early'); ok(f.$('#toast .mini [data-new]'), 'no window in the message'); undo(); eq(bare([A.state.p, A.state.t]), before, 'state after undo'); ok(A.ui.open === key, 'task is not open again');
+  });
+  await test('today: extra time and day off', async () => { f.go('today'); const n = A.plan().items.length; f.click('[data-do=more]'); f.click('[data-do=more]'); eq(A.state.d[A.day].extra, 60, 'extra'); ok(A.plan().items.length > n, 'no extra tasks'); f.click('[data-do=less]'); eq(A.plan().items.length, n, 'tasks after taking it back'); A.setDay(A.day, { off: 1 }); await settle(); eq(h1(), 'Day off', 'title'); f.click('.hero [data-do=day-off]'); eq(A.plan().items.length, n, 'tasks after the day off'); });
+  await test('today: finish everything', async () => { f.go('today'); let guard = 0; while (A.nextUp() && guard++ < 30) { const x = A.nextUp(); if (x.kind === 'learn') { f.go('t-' + x.id); f.click('.rate-btn.g3'); f.go('today'); } else { if (A.ui.open !== E.key(x)) f.click(`[data-do=open-task][data-id="${E.key(x)}"]`); if (x.kind === 'recall') f.click('[data-do=recall]'); f.click('.rate-btn.g3'); } } eq(h1(), 'Done for today', 'title'); ok(f.d.body.classList.contains('celebrate') || guard, 'no celebration'); ok(f.$('.big-moon.full'), 'the moon is not full'); eq(A.streak().now, 1, 'streak'); });
+
+  S.restore(T.progress(DR, 70, 2)); await settle(); A.ui.open = null;
+  await test('recall a topic', async () => { let t = A.plan().items.find(x => x.kind === 'recall' && !x.entry); if (!t) { const id = Object.keys(A.state.t)[0]; t = { kind: 'recall', id }; } f.go('today'); const row = f.$(`[data-do=open-task][data-id="t~${t.id}"]`); if (row) { f.click(row); f.click('[data-do=recall]'); ok(f.$('.answers'), 'no answers'); f.click('.rate-btn.g2'); undo(); } else { f.go('t-' + t.id); f.click('.rate-btn.g2'); undo(); } });
+  await test('calendar: move, pick a day, change its time, take it off', async () => {
+    f.go('calendar'); const m = f.$('.month h2').textContent; f.click('[data-do=month][data-k="1"]'); ok(f.$('.month h2').textContent !== m, 'same month'); f.click('[data-do=month][data-k="-1"]'); eq(f.$('.month h2').textContent, m, 'month after going back'); f.click('[data-do=month][data-k="1"]'); f.click('[data-do=month][data-k="0"]'); eq(f.$('.month h2').textContent, m, 'this month');
+    f.click('[data-do=month][data-k="1"]'); const day = f.$$('.day')[9].dataset.day; f.click(`.day[data-day="${day}"]`); eq(f.$('.day-panel h2').textContent, DR.ui.long(day), 'panel'); const used = () => A.ahead(E.num(day)).days.find(d => d.n === E.num(day)); f.set('[data-change=day-min]', '180'); eq(A.state.d[day].min, 180, 'minutes'); eq(used().budget, 180, 'plan of that day'); f.set('[data-change=day-min]', String(A.cfg.minutes[E.dow(E.num(day))])); eq(A.state.d[day].min, undefined, 'minutes after going back'); f.click('.day-panel [data-do=day-off]'); eq(used().items.length, 0, 'tasks on a day off'); f.click('.day-panel [data-do=day-off]'); ok(used().items.length > 0, 'no tasks after the day off'); f.click('[data-do=ics]'); const ics = saved.pop(); ok(/\.ics$/.test(ics[0]) && ics[1].startsWith('BEGIN:VCALENDAR'), 'calendar file');
+  });
+  await test('path: leave a unit out and put it back, add a level', async () => { f.go('path'); const before = bare(A.cfg), n = E.queue(A.state, A.cfg).length, b = f.$('[data-do=skip-unit]'), id = b.dataset.id; f.click(b); ok(E.queue(A.state, A.cfg).length < n, 'still in the plan'); f.click(`[data-do=skip-unit][data-id="${id}"]`); eq(bare(A.cfg), before, 'settings'); f.click(`[data-do=skip-unit][data-id="${id}"]`); undo(); eq(bare(A.cfg), before, 'settings after undo'); f.click('[data-do=toggle][data-k=level4]'); ok(f.$$('.level')[3].querySelectorAll('.unit').length > 10, 'topics of level 4'); f.click('.level.later [data-do=set-goal]'); eq(A.cfg.goal, 3, 'goal'); A.setCfg({ goal: 2 }); });
+  await test('problem: notes survive leaving the page', async () => { f.go('p-group-anagrams'); f.set('#note', 'key = sorted word'); A.saveNotes(); eq(A.state.n['group-anagrams'].text, 'key = sorted word', 'note'); f.go('today'); f.go('p-group-anagrams'); eq(f.$('#note').value, 'key = sorted word', 'note shown'); f.set('#note', ''); A.saveNotes(); ok(!A.state.n['group-anagrams'], 'an empty note stays'); });
+  await test('problem: known, left out, new again, each with undo', async () => { const id = DR.problems.find(p => p.l === 2 && !A.state.p[p.s]).s, was = bare(A.state.p); f.go('p-' + id); f.click('[data-do=known]'); ok(A.state.p[id].S > 0, 'not known'); undo(); eq(bare(A.state.p), was, 'after undo'); f.click('[data-do=leave]'); eq(A.state.p[id].skip, 1, 'not left out'); f.click('[data-do=forget]'); eq(bare(A.state.p), was, 'after putting it back'); f.click('[data-do=leave]'); undo(); eq(bare(A.state.p), was, 'after undo of leaving'); f.go('p-two-sum'); f.click('[data-do=forget]'); ok(!A.state.p['two-sum'], 'still known'); undo(); eq(bare(A.state.p), was, 'after undo of forgetting'); });
+  await test('problems: search, filters, more', async () => { f.go('problems'); const n = f.$$('.prow').length; eq(n, 60, 'first page'); f.click('[data-do=find-more]'); eq(f.$$('.prow').length, 120, 'second page'); f.set('[data-input=find]', '76'); ok(/Minimum Window Substring/.test(f.$('.prows').textContent), 'number search'); f.set('[data-input=find]', 'zzz'); ok(f.$('.nothing'), 'no empty message'); f.click('[data-do=find-clear]'); f.set('[data-change=find][data-k=topic]', 'heaps'); ok(f.$$('.prow').length > 5, 'topic filter'); f.set('[data-change=find][data-k=d]', '3'); ok(f.$$('.prow .diff').every(x => x.textContent === 'Hard'), 'difficulty filter'); f.set('[data-change=find][data-k=d]', ''); f.set('[data-change=find][data-k=topic]', ''); f.click('[data-do=find-state][data-k=done]'); ok(f.$$('.prow').length > 20, 'solved'); f.set('[data-change=find][data-k=sort]', 'faded'); f.set('[data-change=find][data-k=sort]', 'number'); const v = f.$$('.prow .task-text>b').map(x => parseInt(x.textContent, 10)); eq(v, v.slice().sort((a, b) => a - b), 'order by number'); f.set('[data-change=find][data-k=sort]', ''); f.click('[data-do=find-state][data-k=all]'); });
+  await test('practice: a pattern round', async () => { f.go('practice'); f.click('[data-do=practice][data-k=patterns]'); for (let i = 0; i < 8; i++) { const q = A.ui.practice.qs[i]; f.click(`[data-do=say-pattern][data-k="${i === 3 ? q.opts.find(t => t !== E.problem(q.s).k) : E.problem(q.s).k}"]`); f.click('[data-do=drill-next]'); } eq(h1(), '7 of 8 right', 'result'); const e = A.state.d[A.day].entries.at(-1); eq([e.kind, e.id, e.ok, e.n], ['drill', 'patterns', 7, 8], 'saved'); f.click('[data-do=practice][data-k=""]'); });
+  await test('practice: a bug round', async () => { f.click('[data-do=practice][data-k=bugs]'); const n = A.ui.practice.qs.length; for (let i = 0; i < n; i++) { const line = A.ui.practice.qs[i].b[2], other = f.$$('.code.tap button').find(b => +b.dataset.j !== line); if (i === 1) { f.click(other); ok(/is fine/.test(f.$('.after').textContent), 'no answer to a wrong tap'); } f.click(`[data-do=tap-line][data-j="${line}"]`); ok(f.$('.after .code'), 'no fixed line'); f.click('[data-do=drill-next]'); } eq(h1(), `${n - 1} of ${n} at the first try`, 'result'); f.click('[data-do=practice][data-k=""]'); });
+  await test('practice: a mock interview survives a reload of the page', async () => { f.click('[data-do=mock-set][data-k=d][data-v="1"]'); f.click('[data-do=mock-set][data-k=len][data-v="30"]'); f.click('[data-do=mock-start]'); const s = A.ui.mock.s; eq(E.problem(s).d, 1, 'difficulty'); ok(/^(30:00|29:5\d)$/.test(f.$('[data-mock]').textContent), 'clock: ' + f.$('[data-mock]').textContent); A.ui.mock = undefined; A.render(); eq(A.ui.mock && A.ui.mock.s, s, 'after a reload'); A.ui.mock.t0 -= 20 * 6e4; A.onSecond(); eq(f.$('.stages .on b').textContent, 'Code', 'stage after 20 minutes'); f.click('[data-do=mock-end]'); ok(f.$('[data-do=mock-save]').disabled, 'can save without a score'); [4, 3, 2, 4].forEach((k, i) => f.click(`[data-do=score][data-i="${i}"][data-k="${k}"]`)); f.click('[data-do=mock-save]'); eq(h1(), '13 of 16', 'result'); ok(/weakest part was code/.test(f.$('.round-end').textContent), 'weakest part'); f.click('.rate-btn.g3'); ok(A.state.p[s].S > 0, 'problem not saved'); f.click('[data-do=mock-close]'); eq(h1(), 'Practice', 'back'); });
+  await test('today lists the practice that was done', async () => { f.go('today'); const t = f.$('[data-key=extra]').textContent; ok(/Which pattern/.test(t) && /Find the bug/.test(t) && /Mock interview/.test(t), t.slice(0, 120)); });
+  await test('plan: every setting changes the plan', async () => {
+    f.go('plan'); const end = () => A.fit().finish, a = end(); f.set('[data-change=week][data-d="1"]', '180'); ok(end() < a, 'more time does not finish earlier'); eq(A.cfg.minutes[1], 180, 'Monday'); f.set('[data-change=week][data-d="1"]', '60'); f.set('[data-change=essentials]', true); ok(end() < a, 'essentials'); f.set('[data-change=essentials]', false); f.click('[data-do=set-load][data-k=strong]'); eq(A.cfg.load, 'strong', 'load'); f.click('[data-do=set-load][data-k=normal]'); f.set('[data-change=time]', '06:30'); eq(A.cfg.time, '06:30', 'time'); f.set('[data-change=target]', E.str(a + 60)); ok(f.$('.fine'), 'does not say that it fits'); f.set('[data-change=sprint]', '14'); eq(A.cfg.sprint, 14, 'sprint'); f.click('[data-do=no-target]');
+    const from = E.add(A.day, 10), to = E.add(A.day, 12), form = f.$('[data-form=off]'); form.from.value = from; form.to.value = to; form.requestSubmit(); eq(f.$$('.off-list li').length, 3, 'days off'); ok(end() > a, 'days off do not move the end'); for (let i = 0; i < 3; i++) f.click('.off-list .tool'); eq(end(), a, 'end after taking them back'); for (let d = 0; d < 7; d++) f.set(`[data-change=week][data-d="${d}"]`, '0'); ok(A.cfg.minutes.some(Boolean), 'a week without any time was accepted'); A.setCfg({ minutes: [90, 60, 60, 60, 60, 60, 90] });
+  });
+  await test('plan: backup, delete everything, undo, restore', async () => { f.go('plan'); f.click('[data-do=backup]'); const [name, text] = saved.pop(), before = bare(A.state); ok(/^skyline-backup-\d{4}-\d\d-\d\d\.json$/.test(name), name); f.click('[data-do=reset-ask]'); f.click('[data-do=reset-no]'); f.click('[data-do=reset-ask]'); f.click('[data-do=reset]'); await settle(); ok(!A.state.cfg && f.$('.setup'), 'not empty'); undo(); await settle(); eq(bare(A.state) === before, true, 'the same after undo'); S.reset(); await settle(); const file = new f.w.File([text], name, { type: 'application/json' }), box = f.$('[data-change=restore]'), dt = new f.w.DataTransfer(); dt.items.add(file); box.files = dt.files; box.dispatchEvent(new f.w.Event('change', { bubbles: true })); for (let i = 0; i < 40 && !A.state.cfg; i++) await new Promise(r => setTimeout(r, 50)); await settle(); const now = bare(A.state), at = [...now].findIndex((c, i) => before[i] !== c); eq(now === before, true, `the same after restoring (${before.slice(at - 60, at + 60)} | ${now.slice(at - 60, at + 60)})`); let said = ''; try { S.restore('{"a":1}'); } catch (e) { said = e.message; } ok(/not a Skyline backup/.test(said), 'takes any file'); });
+  await test('search finds techniques, opens the right part and forgives typos', async () => {
+    const ask = async q => { f.d.dispatchEvent(new f.w.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true })); f.set('.pal-top input', q); return f.$('.hits').textContent; }, enter = async () => { f.$('.pal-top input').dispatchEvent(new f.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await new Promise(r => setTimeout(r, 60)); };
+    f.go('today'); await ask('kadane'); await enter(); eq([h1(), f.$('[data-do=tpl][aria-selected=true]').textContent], ['Arrays', "Kadane's algorithm"], 'code'); ok(Math.abs(f.$('#s-code').getBoundingClientRect().top) < 160, 'not at the code: ' + f.$('#s-code').getBoundingClientRect().top);
+    ok(/Showing results for dijkstra/.test(await ask('djikstra')), 'typo not repaired'); await enter(); eq(h1(), 'Shortest paths', 'page after a typo'); await ask('connected groups'); f.click(f.$$('.hits li').find(x => /Dry run/.test(x.textContent))); await new Promise(r => setTimeout(r, 60)); eq([h1(), f.$('.run')._run.id], ['Graph traversal', 'graphDfs'], 'dry run');
+    ok(!/Cheapest/.test(await ask('heap')), 'matches inside a word'); for (const q of ['mst', 'dsu', 'top k', 'memoization', 'lca', 'toposort', 'n queens', 'big o', 'game theory', 'prefix tree']) ok(A.search(q).found.length, 'nothing for ' + q); eq(A.search('qqqqzzz').found.length, 0, 'nonsense'); f.click('[data-close]');
+  });
+  await test('search opens with the keyboard and goes to a page', async () => { f.go('today'); f.d.dispatchEvent(new f.w.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true })); ok(f.$('dialog[open]'), 'not open'); f.set('.pal-top input', 'sliding win'); f.$('.pal-top input').dispatchEvent(new f.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await new Promise(r => setTimeout(r, 60)); eq(h1(), 'Sliding window', 'page'); ok(!f.$('dialog'), 'still open'); f.d.dispatchEvent(new f.w.KeyboardEvent('keydown', { key: '/', bubbles: true })); f.set('.pal-top input', '146'); eq(f.$('.hits b').textContent, 'LRU Cache', 'by number'); f.click('[data-close]'); await settle(); ok(!f.$('dialog'), 'close button'); });
+  await test('odd addresses lead to Today', async () => { for (const h of ['%E0%A4%A', 'constructor', 'topic', 'problem', 'setup', 't-nothing', 'p-', '']) { f.go(h); ok(f.$('.hero'), 'not Today: #' + h); } });
+  await test('saved in this browser', async () => { S.flush(); const x = JSON.parse(localStorage.getItem(KEY)); eq(Object.keys(x.docs).length > 60, true, 'documents'); });
+  f.remove(); return { passed: done.length, failed: bad };
+};
+
+/* ---------- running all of it ---------- */
+/** The tutor, with a stand-in for Claude that behaves like the real one: text in pieces, refusals, limits, an answer cut short. */
+T.tutor = async width => {
+  const passed = [], failed = [], f = await T.open(width || 360, 800), DR = f.w.DR, A = f.app, W = f.w; DR.store.restore(T.progress(DR, 30, 2)); await settle(); let calls = [], next = null;
+  const test = async (name, run) => { T.busy = 'tutor: ' + name; calls = []; try { await run(); const log = new Map(); T.inspect(f, name, log); if (log.size) throw new Error(report(log).join('; ')); passed.push(name); } catch (e) { failed.push(name + ': ' + e.message); W.errors.splice(0); } };
+  const stand = (input, o) => new W.Promise((good, bad) => { const c = { input, o, good, bad, piece: t => o.onText({ text: t, delta: t }) }; calls.push(c); o.signal.addEventListener('abort', () => bad({ code: 'cancelled', message: 'stopped' })); if (next) next(c); });
+  const msgs = () => f.$$('.msg').map(m => (m.classList.contains('me') ? 'me: ' : 'claude: ') + m.textContent.trim()), type = t => { f.$('.ask textarea').value = t; f.$('.ask textarea').dispatchEvent(new W.Event('input', { bubbles: true })); f.click('.ask [type=submit]'); };
+  await test('without Claude it offers a text to copy', async () => { f.go('p-two-sum'); ok(f.$('[data-do=copy-ask]'), 'no button'); ok(!f.$('.chat'), 'there is a chat'); });
+  A.cap.sample = stand;
+  await test('a starter asks, the answer comes in pieces', async () => {
+    f.go('t-two-pointers'); f.click('[data-say]'); await settle(); eq(calls.length, 1, 'calls'); const c = calls[0]; eq(c.input.map(x => x.role), ['user'], 'roles'); ok(/Two pointers/.test(c.input[0].content) && /Python only/.test(c.input[0].content) && /never coded/.test(c.input[0].content), 'briefing: ' + c.input[0].content.slice(0, 200)); eq([c.o.cache, c.o.modelTier], [false, 'default'], 'options');
+    ok(f.$('.thinking'), 'no sign of waiting'); ok(f.$('[data-stop]') && !f.$('.ask [type=submit]'), 'no stop button'); c.piece('Think of '); eq(msgs()[1], 'claude: Think of', 'first piece'); c.piece('Think of a row.\n\n1. Start `left`\n2. Start right\n\n```python\nfor i in range(3):\n    print(i)\n```'); eq([f.$$('.msg ol li').length, !!f.$('.msg .chat-code'), f.$$('.msg code').length > 0], [2, true, true], 'list and code');
+    c.good({ text: 'Think of a row.\n\n- one\n- two\n\n```python\nfor i in range(3):\n    print(i)\n```', truncated: false }); await settle(); eq([f.$$('.msg ul li').length, !!f.$('.ask [type=submit]'), !!f.$('.thinking')], [2, true, false], 'after the answer');
+  });
+  await test('the next question carries the talk so far', async () => { type('And if it is not sorted?'); await settle(); const c = calls[0]; eq(c.input.map(x => x.role), ['user', 'assistant', 'user'], 'roles'); eq(c.input[2].content, 'And if it is not sorted?', 'question'); c.good({ text: 'Sort it first, or use a hash map.', truncated: true }); await settle(); ok(/cut short/.test(f.$('.chat .err').textContent), 'nothing about the cut'); });
+  await test('text from Claude is shown as text, never run', async () => { type('Show me HTML'); await settle(); W.hacked = 0; calls[0].good({ text: '<img src=x onerror="hacked=1"> <b>bold</b> and `<script>hacked=1<\/script>`\n\n```html\n<img src=x onerror="hacked=1">\n```' }); await settle(20); eq([W.hacked, f.$$('.msg img, .msg script').length], [0, 0], 'markup'); ok(/<img src=x/.test(msgs().at(-1)), 'the text is missing'); });
+  await test('stop keeps what has arrived', async () => { type('Tell me a long story'); await settle(); calls[0].piece('Once upon'); f.click('[data-stop]'); await settle(); ok(calls[0].o.signal.aborted, 'not stopped'); eq(msgs().at(-1), 'claude: Once upon', 'text'); ok(!f.$('.chat .err'), 'an error is shown'); });
+  await test('stopped before the first word, then asked again', async () => { type('First'); await settle(); f.click('[data-stop]'); await settle(); type('Second'); await settle(); const c = calls[1], r = c.input.map(x => x.role); ok(r.every((x, i) => i === 0 || x !== r[i - 1]), 'two of one side in a row: ' + r); ok(/First\n\nSecond$/.test(c.input.at(-1).content), 'a question got lost'); c.good({ text: 'Fine.' }); await settle(); });
+  await test('too many questions: the text stays in the field', async () => { const n = msgs().length; type('One more'); await settle(); calls[0].bad({ code: 'rate_limited', message: 'slow down' }); await settle(); ok(/Wait a minute/.test(f.$('.chat .err').textContent), 'no message'); eq([f.$('.ask textarea').value, msgs().length], ['One more', n], 'text'); type('One more'); await settle(); calls[1].good({ text: 'Here.' }); await settle(); ok(!f.$('.chat .err'), 'the message stays'); });
+  await test('broken off in the middle: the part is kept', async () => { type('Go'); await settle(); calls[0].piece('Half an'); calls[0].bad({ code: 'upstream_error', message: 'busy', text: 'Half an' }); await settle(); eq(msgs().at(-1), 'claude: Half an', 'text'); ok(/could not answer/.test(f.$('.chat .err').textContent), 'no message'); });
+  await test('a refused answer is taken back, and the question stays in the field', async () => { const n = msgs().length; type('Something odd'); await settle(); calls[0].piece('Well, first'); calls[0].bad({ code: 'refused', message: 'no' }); await settle(); eq([msgs().length, f.$('.ask textarea').value], [n, 'Something odd'], 'text'); ok(/another way/.test(f.$('.chat .err').textContent), 'no message'); type('Something else'); await settle(); calls[1].bad({ code: 'rate_limited', reason: 'usage_limit', message: 'limit' }); await settle(); ok(/Claude limit/.test(f.$('.chat .err').textContent), 'usage limit'); type('Something else'); await settle(); calls[2].good({ text: 'Fine.' }); await settle(); });
+  await test('an answer that arrives on another page is there afterwards', async () => { type('Slow question'); await settle(); f.go('today'); await settle(); f.go('t-two-pointers'); ok(f.$('.thinking') && f.$('[data-stop]'), 'it does not show that Claude is still answering'); f.go('today'); calls[0].good({ text: 'Here at last.' }); await settle(); f.go('t-two-pointers'); eq(msgs().at(-1), 'claude: Here at last.', 'text'); });
+  await test('every page has its own talk, and start over empties it', async () => { f.go('p-two-sum'); eq(msgs().length, 0, 'messages of another page'); f.go('t-two-pointers'); f.click('[data-new]'); eq([msgs().length, f.$$('[data-say]').length], [0, 4], 'after start over'); });
+  await test('"Check my code" prepares the field', async () => { f.go('p-two-sum'); f.click(f.$$('[data-say]').find(b => /Check my code/.test(b.textContent))); eq([f.$('.ask textarea').value, calls.length], ['Check my code:\n', 0], 'field'); type('Check my code:\ndef two_sum(a, t):\n    seen = {}\n    for i, x in enumerate(a):\n        return i'); await settle(); ok(f.$('.msg.me pre, .msg.me .code'), 'code is not shown as code'); ok(/have (not )?solved it/.test(calls[0].input[0].content), 'no word about earlier work'); calls[0].good({ text: 'It returns too early.' }); await settle(); });
+  await test('a long talk is cut to its last part', async () => { for (let i = 0; i < 12; i++) { type('Question ' + i); await settle(); calls.at(-1).good({ text: 'Answer ' + i }); await settle(); } const v = calls.at(-1).input; ok(v.length <= 16 && v[0].role === 'user' && /patient tutor/.test(v[0].content), v.length + ' messages, first: ' + v[0].content.slice(0, 60)); });
+  await test('no permission: back to the text to copy', async () => { type('Hello'); await settle(); calls[0].bad({ code: 'not_granted', message: 'no' }); await settle(); ok(f.$('[data-do=copy-ask]') && !f.$('.chat'), 'the chat is still there'); });
+  await test('Claude switched off for the account: back to the text to copy', async () => { A.cap.sample = stand; f.go('t-arrays'); ok(f.$('.chat'), 'no chat'); type('Hello'); await settle(); calls[0].bad({ code: 'sampling_disabled', message: 'off' }); await settle(); ok(f.$('[data-do=copy-ask]') && !f.$('.chat'), 'the chat is still there'); });
+  f.remove(); return { passed: passed.length, failed };
+};
+
+/* ---------- the page as a Claude artifact ---------- */
+/** A stand-in for claude.ai: one account with a private store, Claude, file saving and the desktop app. `quirks` switches single things off. */
+T.account = quirks => {
+  const docs = new Map(), heard = [], me = Object.assign({ docs, saved: [], asked: [], icons: [], app: 'available' }, quirks), freeze = x => { if (x && typeof x === 'object') { Object.values(x).forEach(freeze); Object.freeze(x); } return x; }, NAME = /^[A-Za-z0-9_.~:@+-]{1,200}$/;
+  const inside = (path, list) => path.startsWith(list + '/') && !path.slice(list.length + 1).includes('/'), snap = (list, over) => ({ docs: [...docs].concat(over ? [over] : []).filter(([p], i, all) => inside(p, list) && all.findLastIndex(x => x[0] === p) === i).map(([p, d]) => ({ id: p.split('/').pop(), exists: true, data: () => freeze(JSON.parse(d)) })), metadata: { fromCache: false, hasPendingWrites: !!over } });
+  const tell = path => { for (const l of heard) if (inside(path, l.list)) l.next(snap(l.list)); }, busy = new Set();
+  me.put = (path, d) => { docs.set(path, JSON.stringify(d)); tell(path); };   // another device saves something
+  me.lose = () => { me.gone = true; for (const l of heard.splice(0)) l.error({ code: 'revoked', message: 'gone' }); };
+  me.claude = () => ({ hot: me.hot && { snapshot() {}, ready: f => f(me.hot) }, use: async name => ({
+    user: { id: async () => 'u1' },
+    db: { collection: list => { const seg = list.split('/'); if (seg.length % 2 === 0 || !seg.every(s => NAME.test(s))) throw new TypeError('bad collection path ' + list); if (!list.startsWith('data/users/u1')) throw new Error('outside the private part: ' + list);
+      return {
+        doc: id => { if (!NAME.test(id)) throw new TypeError('bad name ' + id); const path = list + '/' + id; return { set: async d => { if (me.gone) throw { code: 'revoked' }; if (busy.has(path)) me.clash = path; const text = JSON.stringify(d); busy.add(path); for (const l of heard) if (l.list === list) l.next(snap(list, [path, text])); await settle(3); busy.delete(path); if (me.gone) throw { code: 'revoked' }; me.put(path, JSON.parse(text)); } }; },
+        onSnapshot: (next, error) => { const l = { list, next, error }; if (me.silent) return () => {}; heard.push(l); settle(2).then(() => { next({ docs: [], metadata: { fromCache: true, hasPendingWrites: false } }); return settle(4); }).then(() => next(snap(list))); return () => heard.splice(heard.indexOf(l), 1); }
+      }; } },
+    sample: me.noClaude ? null : async (input, o) => { me.asked.push({ input, o }); await settle(2); if (me.refuse) { o.onText({ text: 'Half', delta: 'Half' }); throw { code: me.refuse, message: 'no' }; } o.onText({ text: 'Use a map.', delta: 'Use a map.' }); return { text: 'Use a map.', truncated: false }; },
+    downloads: { save: async x => { if (me.decline) throw { code: me.decline, message: 'no' }; me.saved.push(x); return { status: 'saved' }; } },
+    desktop: { install: { state: async () => me.app, request: async () => me.app = 'installed', open: async () => { me.opened = true; return 'opened'; } }, app: { dock: { setIcon: async png => { me.icons.push(png); return { written: true }; } } } }
+  })[name] || null });
+  return me;
+};
+T.cloud = async width => {
+  const passed = [], failed = [], me = T.account(), wide = width || 1280, frames = [], until = async (f, what) => { const t = performance.now(); while (performance.now() - t < 5000) { if (f()) return; await pause(); } throw new Error(what); };
+  const start = async who => { const f = await T.open(wide, 800, null, who); frames.push(f); return f; }, sync = f => f.$('.sync').textContent, h1 = f => f.$('h1') && f.$('h1').textContent, card = g => { const E = f.w.DR.engine; return Object.assign(E.rate(null, g, E.today(), {}), { u: Date.now() }); };
+  const look = (f, where, root) => { const log = new Map(); T.inspect(f, where, log, root && { root }); if (log.size) throw new Error(report(log).join('; ')); }, test = async (name, run) => { T.busy = 'cloud: ' + name; try { await run(); for (const f of frames) if (f.w.errors.length) throw new Error('error: ' + f.w.errors.splice(0).join('; ')); passed.push(name); } catch (e) { failed.push(name + ': ' + (e.message || JSON.stringify(e))); } };
+  const began = performance.now(), slow = T.account({ silent: true }), quiet = await start(slow); let f, g;
+  await test('a new account starts with the setup, and nothing is saved before the plan starts', async () => { f = await start(me); await until(() => h1(f), 'the page stays empty'); eq([h1(f), me.docs.size], ['How far do you want to go?', 0], 'first view'); });
+  await test('starting the plan saves it to the account', async () => { f.click('[data-do=set-goal][data-g="2"]'); f.click('[data-do=begin]'); await until(() => f.w.DR.store.sync === 'synced', 'stuck at ' + f.w.DR.store.sync); eq([sync(f), [...me.docs.keys()]], ['Saved to your account', ['data/users/u1/cfg']], 'after the start'); });
+  await test('a solved problem is saved, the day in its own list', async () => { f.go('p-two-sum'); f.click('.rate-btn.g3'); f.w.DR.store.put({ 'n~two-sum': { text: 'map' } }); await until(() => me.docs.size === 4 && f.w.DR.store.sync === 'synced', me.docs.size + ' documents, ' + f.w.DR.store.sync); eq([...me.docs.keys()].map(k => k.replace(/\d{4}-\d\d-\d\d/, 'DAY')).sort(), ['data/users/u1/cfg', 'data/users/u1/lists/days/d~DAY', 'data/users/u1/lists/notes/n~two-sum', 'data/users/u1/p~two-sum'], 'documents'); eq(me.clash, undefined, 'two writes at once'); });
+  await test('another device shows the same progress', async () => { T.forget(); g = await start(me); await until(() => g.app.ready, 'not ready'); ok(g.app.state.p['two-sum'].S > 0, 'no card'); const all = x => { const s = x.app.state, day = s.d[x.app.day]; return [s.cfg.goal, s.n['two-sum'].text, s.p['two-sum'].due, day.entries.map(e => e.id), x.app.plan().items.map(i => i.id), x.app.plan().done, sync(x)]; }; eq(all(g), all(f), 'progress'); eq([all(g)[0], all(g)[3], all(g)[6]], [2, ['two-sum'], 'Saved to your account'], 'content'); });
+  await test('what one device saves appears on the others at once', async () => { me.put('data/users/u1/p~3sum', card(3)); await until(() => f.app.state.p['3sum'] && g.app.state.p['3sum'], 'not there'); f.go('p-contains-duplicate'); f.click('.rate-btn.g4'); await until(() => g.app.state.p['contains-duplicate'], 'the other device does not see it'); });
+  await test('Claude answers in the lesson', async () => { f.go('t-hashing'); ok(f.$('.chat'), 'no chat'); f.click('[data-say]'); await until(() => /Use a map/.test(f.$('.msgs').textContent) && f.$('.ask [type=submit]'), 'no answer'); const v = me.asked[0].input; ok(Array.isArray(v) && v.every(x => /^(user|assistant)$/.test(x.role) && typeof x.content === 'string' && x.content) && v[0].role === 'user' && v.at(-1).role === 'user', 'input: ' + JSON.stringify(v).slice(0, 200)); });
+  await test('a backup goes through claude.ai, and saying no is not an error', async () => { f.go('plan'); f.click('[data-do=backup]'); await until(() => me.saved.length, 'nothing saved'); const x = me.saved[0], back = JSON.parse(await x.data.text()); ok(/^skyline-backup-\d{4}-\d\d-\d\d\.json$/.test(x.filename) && back.docs.cfg && back.docs['p~two-sum'], 'file ' + x.filename); f.click('[data-do=ics]'); await until(() => me.saved.length === 2, 'no calendar file'); ok(/^BEGIN:VCALENDAR/.test(await me.saved[1].data.text()), 'calendar'); me.decline = 'declined'; f.w.DR.ui.untoast(); f.click('[data-do=backup]'); await settle(8); ok(!f.$('#toast p'), 'a message after saying no: ' + (f.$('#toast p') || {}).textContent); me.decline = 'unavailable'; f.click('[data-do=backup]'); await until(() => /cannot be saved here/.test((f.$('#toast p') || {}).textContent), 'no message'); });
+  await test('it can be installed as an app, with its own icon', async () => { eq(f.$('[data-do=install]').textContent, 'Install the app', 'button'); f.click('[data-do=install]'); await until(() => f.$('[data-do=install]').textContent === 'Open the app', 'still not installed'); f.click('[data-do=install]'); await until(() => me.opened, 'not opened'); await until(() => me.icons.length, 'no icon'); ok(/^data:image\/png;base64,/.test(me.icons[0]) && me.icons[0].length < 256 * 1024, 'icon'); look(f, 'plan'); });
+  await test('losing the store: the page says so and goes on in this browser', async () => { me.lose(); await until(() => f.w.DR.store.sync === 'blocked', f.w.DR.store.sync); f.go('plan'); ok(/in this browser only/.test(f.$('#page').textContent), 'the plan page still promises the account'); f.go('p-valid-anagram'); f.click('.rate-btn.g3'); eq([sync(f), f.app.state.p['valid-anagram'].S > 0], ['Saved in this browser only', true], 'after a rating'); look(f, 'problem'); });
+  await test('after an update the page opens where it was', async () => { T.forget(); const a = T.account({ hot: { ui: {}, hash: '#t-arrays' } }); for (const [k, d] of me.docs) a.docs.set(k, d); const h = await start(a); await until(() => h.app.ready, 'not ready'); eq(h1(h), 'Arrays', 'page'); });
+  await test('without Claude and without files it still works', async () => { T.forget(); const a = T.account({ noClaude: true }); for (const [k, d] of me.docs) a.docs.set(k, d); const h = await start(a); await until(() => h.app.ready, 'not ready'); h.go('t-arrays'); ok(h.$('[data-do=copy-ask]') && !h.$('.chat'), 'tutor'); });
+  await test('a store that does not answer: a message after ten seconds, then on without it', async () => { while (performance.now() - began < 10600) await new Promise(r => setTimeout(r, 200)); eq([quiet.$('.wait button').textContent, !!quiet.app.ready], ['Open Skyline anyway', false], 'message'); look(quiet, 'waiting', quiet.$('.wait')); quiet.click('[data-do=offline]'); eq(quiet.app.ready, true, 'open'); ok(h1(quiet), 'an empty page'); });
+  for (const x of frames) x.remove(); return { passed: passed.length, failed };
+};
+
+T.start = (name, fn) => { T.out[name] = 'running'; return fn().then(r => { T.out[name] = r; }, e => { T.out[name] = { crashed: e.stack || e.message }; }).then(() => { document.getElementById('out').textContent = JSON.stringify(T.out, null, 1); }); };
+T.forget = () => { for (const k of ['skyline.v1', 'skyline.timer', 'skyline.mock']) localStorage.removeItem(k); };
+T.clean = () => { T.forget(); host.replaceChildren(); };
+T.free = () => !localStorage.getItem(KEY);
+T.all = async () => { await T.start('self-check', T.selfcheck); T.clean(); await T.start('actions 1280', () => T.actions(1280)); T.clean(); await T.start('actions 360', () => T.actions(360)); T.clean(); await T.start('tutor', () => T.tutor()); T.clean(); await T.start('cloud', () => T.cloud()); T.clean(); await T.start('setup', () => T.layout({ days: null })); await T.start('scenes', () => T.scenes()); await T.start('problems', () => T.problems()); await T.start('layout', () => T.layout()); T.clean(); document.getElementById('state').textContent = 'Finished'; };
+if (!T.free()) document.getElementById('state').textContent = 'There is saved progress under this address, so the tests do not run here. Open them under another address, for example 127.0.0.1 instead of localhost.';
+else if (new URLSearchParams(location.search).has('wait')) document.getElementById('state').textContent = 'Ready';
+else T.all();
+</script>
+</body>
+</html>

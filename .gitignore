@@ -1,0 +1,11 @@
+# Your own progress and calendar, in case you save them here
+skyline-backup-*.json
+skyline-calendar*.ics
+
+# Left behind by Windows, macOS and editors
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
+.claude/
