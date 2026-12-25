@@ -3,7 +3,7 @@
   'use strict';
   const E = DR.engine, S = DR.store, U = DR.ui, C = DR.city, { html, raw, icon } = U;
   const A = DR.app = { ui: {}, views: {}, acts: {}, inputs: {}, forms: {}, day: E.today(), route: { name: 'today', arg: '' }, ready: false };
-  const fresh = () => ({ open: null, hints: {}, minutes: {}, quiz: {}, recall: {}, month: null, pick: null, find: {}, setup: null, practice: {}, code: {}, more: {}, chat: {}, notes: {} });
+  const fresh = () => ({ open: null, hints: {}, minutes: {}, quiz: {}, recall: {}, month: null, pick: null, find: {}, setup: null, rounds: {}, code: {}, more: {}, chat: {}, notes: {} });
   A.ui = fresh();
   Object.defineProperties(A, { state: { get: () => S.state }, cfg: { get: () => S.state.cfg || (A.ui.setup && A.ui.setup.cfg) || E.defaults() } });
 
@@ -63,14 +63,13 @@
   const SYNC = { local: 'Saved in this browser', memory: 'This browser does not allow saving', loading: 'Loading your progress', saving: 'Saving', synced: 'Saved to your account', retrying: 'Offline. Will save later', full: 'Your online storage is full', blocked: 'Saved in this browser only' };
   A.logo = () => html`<svg viewBox="0 0 34 30" width="34" height="30" aria-hidden="true"><path d="M2 28V15h7v13zM11 28V6h8v22zM21 28V11h11v17z" fill="#24367f"/><path d="M4 18h3v3H4zM13 9h4v3h-4zM24 14h2.500v3H24zM27.500 19h2.500v3h-2.500zM13 20h4v3h-4z" fill="#f7e463"/><path d="M13 14.500h4v3h-4zM24 19h2.500v3H24zM27.500 14h2.500v3h-2.500z" fill="#4fc1c6"/></svg><span>Skyline</span>`;
   A.parse = hash => { let h = (hash || '').replace(/^#/, ''); try { h = decodeURIComponent(h); } catch (e) { h = ''; } if (h.startsWith('t-') && E.lesson(h.slice(2))) return { name: 'topic', arg: h.slice(2) }; if (h.startsWith('p-') && E.problem(h.slice(2))) return { name: 'problem', arg: h.slice(2) }; return Object.hasOwn(A.views, h) && h !== 'topic' && h !== 'problem' && h !== 'setup' ? { name: h, arg: '' } : { name: 'today', arg: '' }; };
-  const tab = (name, here) => name === here || (name === 'path' && here === 'topic') || (name === 'problems' && here === 'problem');
   const shell = body => {
-    const here = A.route.name, link = ([k, t], short) => html`<a href="#${k}" class="nav${tab(k, here) ? ' on' : ''}" ${tab(k, here) ? raw('aria-current="page"') : ''} data-key="n-${k}">${icon(k)}<span>${t}</span></a>`, inMore = ['problems', 'progress', 'reference', 'plan', 'more', 'problem'].includes(here), s = A.streak();
-    return html`<header class="rail"><button type="button" class="skip" data-do="skip">Skip to the page</button><a class="brand" href="#today" aria-label="Skyline, today">${A.logo()}</a>
-      <button type="button" class="finder" data-do="palette">${icon('search', 18)}<span>Search</span><kbd>Ctrl K</kbd></button><nav aria-label="Pages">${NAV.map(n => link(n))}</nav>
+    const here = A.route.name, from = here === 'topic' || here === 'problem' ? A.root() || (here === 'topic' ? 'path' : 'problems') : here, home = A.views[from].of || from, link = ([k, t]) => html`<a href="#${k}" class="nav${k === home ? ' on' : ''}" ${k === home ? html`aria-current="${k === here ? 'page' : 'true'}"` : ''} data-key="n-${k}">${icon(k)}<span>${t}</span>${k === 'today' && left ? html`<em class="togo">${left}<i> left</i></em>` : ''}</a>`, inMore = ['problems', 'progress', 'reference', 'plan', 'more'].includes(home), s = A.streak(), left = A.plan().items.length - A.plan().done;
+    return html`<header class="rail"><button type="button" class="skip" data-do="skip">Skip to the page</button><div class="rail-top">${A.arrows()}<a class="brand" href="#today" aria-label="Skyline, today">${A.logo()}</a></div>
+      <button type="button" class="finder" data-do="palette" aria-label="Search">${icon('search', 18)}<span>Search</span><kbd>${A.mac ? '⌘ K' : 'Ctrl K'}</kbd></button><nav aria-label="Pages">${NAV.map(n => link(n))}</nav>
       <div class="rail-end">${raw('<claude-share></claude-share>')}<p class="streak">${s.now ? html`${C.moon(1, 18)}<span><b>${U.plural(s.now, 'day')}</b> in a row</span>` : html`${C.moon(0, 18)}<span>No streak yet</span>`}</p><p class="sync ${S.sync}">${S.saveFailed ? 'This browser is out of space' : SYNC[S.sync]}</p></div></header>
       <main id="page" class="v-${here}" tabindex="-1">${body}</main>
-      <nav class="tabs" aria-label="Main pages">${NAV.slice(0, 4).map(n => link(n, true))}<a href="#more" class="nav${inMore ? ' on' : ''}">${icon('more')}<span>More</span></a></nav>`;
+      <nav class="tabs" aria-label="Main pages">${NAV.slice(0, 4).map(n => link(n))}<a href="#more" class="nav${inMore ? ' on' : ''}" ${inMore ? html`aria-current="${here === 'more' ? 'page' : 'true'}"` : ''}>${icon('more')}<span>More</span></a></nav>${A.nowCard()}`;
   };
   let last = null;
   A.render = again => {
@@ -79,15 +78,14 @@
     let body; try { body = v.draw(A.route.arg); } catch (e) { console.error(e); body = html`<div class="wrap"><h1>This page failed to load</h1><p>Your progress is safe. Try another page, or reload.</p><p class="mute">${e.message}</p></div>`; }
     document.body.classList.toggle('first', !A.state.cfg); if (moved && last !== null && again !== 'width') root.querySelector('main') && root.querySelector('main').replaceChildren(); U.morph(root, A.state.cfg ? shell(body) : html`<main id="page" class="v-setup" tabindex="-1">${body}</main>`);
     if (again !== 'width' && Math.abs(document.getElementById('page').clientWidth - A.width) > 2) return A.render('width');   // the layout changed, draw for the new width
-    for (const el of root.querySelectorAll('[data-run]')) if (DR.scenes[el.dataset.run]) DR.mountRun(el, el.dataset.run);
+    for (const el of root.querySelectorAll('[data-run]')) if (DR.scenes[el.dataset.run]) DR.mountRun(el, el.dataset.run, A.runLeft(el.dataset.run));
     for (const el of root.querySelectorAll('[data-chat]')) DR.mountChat(el, el.dataset.chat);
     const name = v.title ? typeof v.title === 'function' ? v.title(A.route.arg) : v.title : ''; document.title = name && name !== 'Today' ? name + ' · Skyline' : 'Skyline DSA prep';
-    if (moved) { const first = last === null; last = key; scrollTo(0, 0); if (!first) document.getElementById('page').focus({ preventScroll: true }); }
+    if (moved) { const first = last === null, link = A.arrive(); last = key; if (!first) (link || document.getElementById('page')).focus({ preventScroll: true }); }
     if (v.after) v.after(root, moved); A.flash = null;
-    if (A.jump && A.jump.arg === A.route.arg) { const part = document.querySelector(A.jump.to); A.jump = null; if (part) part.scrollIntoView({ block: 'start' }); }   // opened from the search at one part of the page
+    if (A.jump && A.jump.arg === A.route.arg) { const { to, mid } = A.jump, part = document.querySelector(to); A.jump = null; if (part) { part.scrollIntoView({ block: mid ? 'center' : 'start' }); if (mid) part.classList.add('came'); } }   // opened at one part of the page
+    A.settled();
   };
-  A.go = hash => { if (location.hash === '#' + hash) A.render(); else location.hash = hash; };
-  A.scrollTo = sel => { const el = document.querySelector(sel); if (el) el.scrollIntoView({ behavior: U.reduced() ? 'auto' : 'smooth', block: 'start' }); };
 
   /* ---------- saving a file ---------- */
   A.cap = {};
@@ -121,7 +119,7 @@
   document.addEventListener('pointerover', e => { if (e.pointerType === 'touch') return; showTip(e.target.closest ? e.target.closest('[data-tip]') : null); });
   document.addEventListener('focusin', e => { const el = e.target.closest('[data-tip]'); showTip(el && el.matches(':focus-visible') ? el : null); });
   for (const n of ['scroll', 'pointerdown']) document.addEventListener(n, () => showTip(null), { passive: true, capture: true });
-  window.addEventListener('hashchange', () => { A.route = A.parse(location.hash); showTip(null); A.render(); });
+  window.addEventListener('hashchange', () => { A.moved(); A.route = A.parse(location.hash); showTip(null); A.render(); A.slide(); });
   let wide = 0; window.addEventListener('resize', () => { clearTimeout(wide); wide = setTimeout(() => { if (Math.abs(innerWidth - A.seen) > 1) { A.seen = innerWidth; A.render(); } }, 120); }); A.seen = innerWidth;
 
   Object.assign(A.acts, {
@@ -135,7 +133,7 @@
   const bigIcon = () => new Promise((good, bad) => { const img = new Image(); img.onload = () => { const c = document.createElement('canvas'); c.width = c.height = 256; c.getContext('2d').drawImage(img, 0, 0, 256, 256); good(c.toDataURL('image/png')); }; img.onerror = bad; img.src = document.querySelector('link[rel=icon]').href; });
   A.start = kept => {
     const claude = window.claude; if (kept && kept.ui) A.ui = Object.assign(fresh(), kept.ui); if (kept && kept.hash && !location.hash) history.replaceState(null, '', kept.hash);
-    A.route = A.parse(location.hash); S.onChange(why => { A.render(); void why; });
+    A.trail.start(kept && kept.trail); A.route = A.parse(location.hash); S.onChange(why => { A.render(); void why; });
     S.start({ claude: claude && claude.use ? claude : null, ready: () => { A.ready = true; document.body.classList.remove('loading'); A.render(); }, slow: () => U.morph(document.querySelector('.wait-text'), html`<p>Your saved progress is taking a while to load.</p><button type="button" class="btn" data-do="offline">Open Skyline anyway</button><p class="mute">Anything you do now is added to it as soon as the connection is back.</p>`) });
     if (claude && claude.use) for (const n of ['sample', 'downloads', 'desktop']) claude.use(n).then(x => {
       A.cap[n] = x || null; if (!x) return; A.render(); if (n !== 'desktop') return;
@@ -144,5 +142,5 @@
     }, () => {});
   };
   A.acts.offline = () => S.goOffline && S.goOffline();
-  A.boot = () => { const hot = window.claude && window.claude.hot; if (hot && hot.snapshot) hot.snapshot(() => ({ ui: A.ui, hash: location.hash })); if (hot && hot.ready) hot.ready(A.start); else A.start(hot && hot.data || {}); };
+  A.boot = () => { const hot = window.claude && window.claude.hot; if (hot && hot.snapshot) hot.snapshot(() => ({ ui: A.ui, hash: location.hash, trail: A.trail.keep() })); if (hot && hot.ready) hot.ready(A.start); else A.start(hot && hot.data || {}); };
 })(globalThis.DR);

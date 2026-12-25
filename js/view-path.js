@@ -13,7 +13,7 @@
     title: 'Path',
     draw() {
       const cfg = A.cfg, F = A.ahead(), here = A.hereUnit(), mine = new Map(A.path().map(u => [u.id, u])), r = A.ready4();
-      return html`<div class="wrap path"><div class="page-head"><h1>Your path</h1><p>${r.solved ? `${r.solved} of ${r.total} problems solved. ` : ''}Topics come in the order in which they build on each other. Harder rounds of the same topic come back later, so nothing gets stale.</p></div>
+      return html`<div class="wrap path"><div class="page-head"><h1>Your path</h1><p>${r.solved ? `${r.solved} of ${r.total} problems solved. ` : ''}Topics come in the order in which they build on each other. Harder rounds of the same topic come back later, so nothing gets stale.</p>${here ? html`<p><button type="button" class="btn quiet" data-do="here">${icon('down', 18)}You are at ${A.unitName(A.path().find(u => u.id === here))}</button></p>` : ''}</div>
       ${[1, 2, 3, 4].map(l => {
         const inside = l <= cfg.goal, units = E.allUnits().filter(u => u.level === l).map(u => mine.get(u.id) || u).filter(u => u.items.length), L = E.LEVELS[l], items = units.filter(u => !u.skip).flatMap(u => u.items), k = items.filter(lit).length, end = F.levelEnd[l], open = inside || A.ui.more['level' + l];
         return html`<section class="level${inside ? '' : ' later'}" data-key="l${l}"><div class="level-head"><div><h2>${L.name}</h2><p>${L.what}</p></div><p class="level-side">${inside ? html`<b>${k} of ${items.length}</b><span>${items.length && k === items.length ? 'Done' : end ? 'by ' + U.full(E.str(end)) : items.length ? '' : 'Left out'}</span>` : html`<b>${items.length} problems</b><span>Not in your plan</span>`}</p></div>

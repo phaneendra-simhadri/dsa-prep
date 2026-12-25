@@ -27,12 +27,28 @@ Miss a day and the plan moves by itself. Every problem is a window in your city.
 | Calendar | What you did, and what is coming, for every day until you reach your goal |
 | Path | 42 topics in the order in which they build on each other |
 | Practice | Name the pattern, find the bug, mock interview |
-| Problems | All 569 problems with LeetCode links, filters and search |
+| Problems | All 569 problems with LeetCode links, filters, search and your notes |
 | Progress | Time, streak, strong and weak topics |
 | Reference | Input limits, Python costs, snippets and templates |
 | Plan | Goal, study time, target date, days off, reminders, backup |
 
-Press `Ctrl K` or `/` anywhere to search. It knows topics, techniques ("kadane", "dsu", "top k"), problem names and LeetCode numbers.
+Press `Ctrl K` or `/` anywhere to search. It knows topics, techniques ("kadane", "dsu", "top k"), problem names and LeetCode numbers. Before you type, it shows what is left for today and what you opened last.
+
+## Finding your way
+
+- **Back and Forward** return to the exact place you left: the same row of a list, the same filters, the same step of a dry run. Use the arrows next to the logo, the buttons of your browser, or the keys.
+- Every lesson and problem says which page Back leads to, and has the ones before and after it at the top right and at the end. If you came from Today, these are the tasks of the day. If you came from a filtered list, they follow that list.
+- What you left in the middle waits for you. A lesson continues at the part where you stopped, also days later. A practice round waits at its open question until you close the tab.
+- After "Open on LeetCode", a small card with the stopwatch stays on every page. When you return, it asks how it went.
+
+| Key | What it does |
+| --- | --- |
+| `Alt ←` `Alt →` | Back and forward (on a Mac: `⌘ [` and `⌘ ]`) |
+| `N` `P` | Next and previous lesson or problem |
+| `T` | Today |
+| `O` | Open the problem on LeetCode |
+| `1` to `4` | Answer in "Which pattern?" |
+| `?` | Show all keys |
 
 ## Your progress
 
@@ -53,6 +69,7 @@ There is nothing to build. The page loads the files in `js` in the order listed 
 - `js/scenes-1.js` to `scenes-3.js`: the dry runs
 - `js/bugs.js`: made by `tests/make-bugs.mjs`, so run that again after changing a template
 - `js/engine.js`: the daily plan and the revision dates
+- `js/trail.js`: Back and Forward, what comes before and after, the card and the keys
 
 Tests need Node and Python:
 

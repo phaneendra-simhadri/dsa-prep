@@ -59,7 +59,7 @@
   const scalar = x => x === null || typeof x !== 'object', py = v => typeof v === 'number' && Math.abs(v) === Infinity ? (v < 0 ? '-inf' : 'inf') : DR.python(v);
   const players = new Set();
   /** Put a dry run into an element. The element belongs to the player from then on (give it data-keep). */
-  DR.mountRun = (root, id) => {
+  DR.mountRun = (root, id, left) => {
     if (root._run) { if (root._run.id === id) return root._run; root._run.stop(); }
     const s = DR.scenes[id], keys = Object.keys(s.in), P = { id, input: null, frames: [], i: 0, error: '', timer: 0, speed: 1, predict: false, q: null, score: [0, 0], told: '', texts: {}, open: false };
     const fix = x => s.fix ? s.fix(x) : x;
@@ -110,7 +110,9 @@
     root.addEventListener('submit', e => { e.preventDefault(); if (e.target.dataset.r === 'guess') answer(root.querySelector('[data-in="guess"]').value); else { let x; try { x = read(); } catch (err) { P.error = err.message; draw(); return; } run(x); } });
     root.addEventListener('input', e => { if (e.target.dataset.in === 'scrub') { stop(); P.told = ''; go(+e.target.value); } });
     root.addEventListener('keydown', e => { if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return; if (e.key === 'ArrowRight') { e.preventDefault(); stop(); next(); } else if (e.key === 'ArrowLeft') { e.preventDefault(); stop(); go(P.i - 1); } });
-    P.stop = stop; P.redraw = draw; P.root = root; root._run = P; players.add(P); root.classList.add('run'); load(base()); draw(); return P;
+    P.stop = stop; P.redraw = draw; P.root = root; root._run = P; players.add(P); root.classList.add('run'); load(base());
+    if (left) try { load(left.input); P.i = Math.max(0, Math.min(P.frames.length - 1, left.i)); } catch (e) { load(base()); }   // back at the step where it was left
+    draw(); return P;
   };
   let wait = 0; if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', () => { clearTimeout(wait); wait = setTimeout(() => { for (const p of players) if (document.contains(p.root)) p.redraw(); else { p.stop(); players.delete(p); } }, 150); });
 })(globalThis.DR);

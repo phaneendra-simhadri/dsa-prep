@@ -18,7 +18,8 @@
   };
   let box = null, at = 0, found = [], guess = '', list, vocab;
   const entries = () => list = list || [
-    ...[['today', 'Today'], ['calendar', 'Calendar'], ['path', 'Path'], ['practice', 'Practice'], ['problems', 'Problems'], ['progress', 'Progress'], ['reference', 'Reference'], ['plan', 'Plan']].map(([k, t]) => ({ t, sub: 'Page', to: k, icon: k, w: 3 })),
+    ...[['today', 'Today', 'What to do now'], ['calendar', 'Calendar', 'What you did, and what is coming'], ['path', 'Path', `All ${DR.lessons.length} topics in order`], ['practice', 'Practice', 'Patterns, bugs, mock interview'], ['problems', 'Problems', `All ${DR.problems.length}, with filters and your notes`], ['progress', 'Progress', 'What you know, and what is fading'], ['reference', 'Reference', 'Limits, Python costs, snippets'], ['plan', 'Plan', 'Goal, time, days off, backup']].map(([k, t, sub]) => ({ t, sub, to: k, icon: k, w: 3 })),
+    ...[['patterns', 'Which pattern?', 'Practice, eight questions', 'quiz, drill, recognise, recognize'], ['bugs', 'Find the bug', 'Practice, five templates with a mistake', 'quiz, drill, debug'], ['interview', 'Mock interview', 'Practice, against the clock', 'timer, timed, exam']].map(([k, t, sub, also]) => ({ t, sub, to: k, icon: 'practice', w: 2, also: also.split(', ') })),
     ...C.order().flatMap(id => {
       const L = E.lesson(id), to = 't-' + id;
       return [{ t: L.name, sub: 'Lesson', to, icon: 'reference', w: 2, also: ALSO[id].split(', '), text: [L.line, ...L.idea, ...L.cues, ...L.steps, ...L.traps, ...L.code.map(c => c.note + ' ' + c.py)].join(' ').toLowerCase() },
@@ -46,23 +47,27 @@
   };
   const search = text => {
     const q = text.trim().toLowerCase().replace(/\s+/g, ' '); guess = '';
-    if (!q) { const now = A.plan().items.filter(x => !x.entry).slice(0, 5).map(x => ({ t: A.name(x), sub: A.KIND[x.kind] + ' today', to: A.href(x).slice(1), p: x.kind === 'solve' || x.kind === 'revise' ? E.problem(x.id) : null, icon: 'reference' })); return now.concat(entries().filter(x => x.w === 3)); }
+    if (!q) {   // nothing typed yet: what is left for today, what was open lately, and the pages
+      const about = (h, sub) => { const r = A.parse(h), p = r.name === 'problem' ? E.problem(r.arg) : null; return { t: A.titleOf(h), sub, to: h.slice(1), p, icon: 'reference' }; }, open = A.route.arg, left = A.plan().items.filter(x => !x.entry && x.id !== open).slice(0, 4).map(x => about(A.href(x), `${A.KIND[x.kind]}, ${U.time(x.m)}`));
+      const lately = A.recent().filter(h => h.slice(3) !== open && !left.some(x => '#' + x.to === h)).slice(0, 5).map(h => about(h, h[1] === 't' ? 'Lesson' : E.lesson(E.problem(h.slice(3)).k).name)), group = (name, v) => v.map((x, i) => i ? x : Object.assign({}, x, { head: name }));
+      return group('Left for today', left).concat(group('Opened lately', lately), group('Pages', entries().filter(x => x.w === 3).concat(matchMedia('(hover:hover) and (pointer:fine)').matches ? { t: 'Keys', sub: 'Every shortcut', act: 'keys', icon: 'code' } : [])));
+    }
     const v = find(q); if (v.length) return v; const better = repair(q); if (better === q) return v; const w = find(better); if (w.length) guess = better; return w;
   };
   A.search = text => ({ found: search(text), guess });
   const draw = () => {
     const input = box.querySelector('input'), rows = box.querySelector('.hits');
-    U.morph(rows, found.length ? html`${guess ? html`<li class="no-hit" role="presentation" data-key="guess"><div>Showing results for <b>${guess}</b></div></li>` : ''}${found.map((x, i) => { const c = x.p && A.state.p[x.p.s]; return html`<li role="option" id="hit-${i}" aria-selected="${String(i === at)}" class="${i === at ? 'on' : ''}" data-hit="${i}">${x.p ? A.pane(c && c.S ? C.glow(E.recallOn(c, A.day)) : null) : icon(x.icon, 20)}<span><b>${x.t}</b><small>${x.sub}</small></span></li>`; })}` : html`<li class="no-hit">Nothing found. Try a topic, a technique, a problem name or its LeetCode number.</li>`);
+    U.morph(rows, found.length ? html`${guess ? html`<li class="no-hit" role="presentation" data-key="guess"><div>Showing results for <b>${guess}</b></div></li>` : ''}${found.map((x, i) => { const c = x.p && A.state.p[x.p.s]; return html`${x.head ? html`<li class="hit-head" role="presentation" data-key="h-${x.head}">${x.head}</li>` : ''}<li role="option" id="hit-${i}" aria-selected="${String(i === at)}" class="${i === at ? 'on' : ''}" data-hit="${i}">${x.p ? A.pane(c && c.S ? C.glow(E.recallOn(c, A.day)) : null) : icon(x.icon, 20)}<span><b>${x.t}</b><small>${x.sub}</small></span></li>`; })}` : html`<li class="no-hit">Nothing found. Try a topic, a technique, a problem name or its LeetCode number.</li>`);
     input.setAttribute('aria-activedescendant', found.length ? 'hit-' + at : ''); const on = rows.querySelector('.on'); if (on) on.scrollIntoView({ block: 'nearest' });
   };
-  const close = () => { if (!box) return; const old = box; box = null; old.close(); document.getElementById('overlay').replaceChildren(); };
+  const close = A.shut = () => { const host = document.getElementById('overlay'), old = host.querySelector('dialog'); box = null; if (old) { old.close(); host.replaceChildren(); } };   // the search, or the list of keys
   const open = i => {
-    const x = found[i]; if (!x) return; close(); const id = x.to.slice(2);
-    if (x.part === 'run') (A.ui.run = A.ui.run || {})[id] = x.i; if (x.part === 'code') A.ui.code[id] = { i: x.i }; if (x.part) A.jump = { arg: id, to: '#s-' + x.part }; A.go(x.to);
+    const x = found[i]; if (!x) return; close(); if (x.act) { A.acts[x.act](); return; } const id = x.to.slice(2);
+    if (x.part === 'run') (A.ui.run = A.ui.run || {})[id] = x.i; if (x.part === 'code') A.ui.code[id] = { i: x.i }; if (x.part) A.jump = { arg: id, to: '#s-' + x.part }; A.go(x.to, true);
   };
   A.acts.palette = () => {
     if (box) return; const host = document.getElementById('overlay');
-    U.morph(host, html`<dialog class="palette" aria-label="Search"><div class="pal-top">${icon('search')}<input type="text" role="combobox" aria-expanded="true" aria-controls="hits" aria-label="Search" placeholder="Topic, technique, problem or number" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="tool" aria-label="Close" data-close>${icon('x', 18)}</button></div><ul class="hits" id="hits" role="listbox" aria-label="Results"></ul></dialog>`);
+    U.morph(host, html`<dialog class="palette" aria-label="Search"><div class="pal-top">${icon('search')}<input type="text" role="combobox" aria-expanded="true" aria-controls="hits" aria-label="Search" placeholder="Topic, technique, problem or number" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="tool" aria-label="Close" data-close>${icon('x', 18)}</button></div><ul class="hits" id="hits" role="listbox" aria-label="Results"></ul><p class="pal-foot" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd>choose</span><span><kbd>Enter</kbd>open</span><span><kbd>Esc</kbd>close</span></p></dialog>`);
     box = host.firstElementChild; at = 0; found = search(''); const input = box.querySelector('input');
     box.addEventListener('cancel', e => { e.preventDefault(); close(); });
     box.addEventListener('click', e => { if (e.target === box || e.target.closest('[data-close]')) return close(); const li = e.target.closest('[data-hit]'); if (li) open(+li.dataset.hit); });

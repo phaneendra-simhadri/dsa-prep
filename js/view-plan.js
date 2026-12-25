@@ -68,7 +68,7 @@
     ics: () => { const days = [{ n: E.num(A.day), items: A.plan().items.filter(x => !x.entry), used: A.plan().left }].concat(A.ahead().days.slice(0, 59)); A.save('skyline-calendar.ics', E.ics(days, A.cfg), 'text/calendar'); },
     backup: () => A.save('skyline-backup-' + A.day + '.json', S.backup(), 'application/json'),
     'reset-ask': () => { A.ui.sure = 'reset'; A.render(); }, 'reset-no': () => { A.ui.sure = null; A.render(); },
-    reset: () => { A.ui.sure = null; A.clock('clear'); const back = S.reset(); U.toast('Everything is deleted.', { label: 'Undo', action: back, ms: 20000 }); },
+    reset: () => { A.ui.sure = null; A.clock('clear'); A.forget(); const back = S.reset(); U.toast('Everything is deleted.', { label: 'Undo', action: back, ms: 20000 }); },
     install: () => { const i = A.cap.desktop && A.cap.desktop.install; if (!i) return; (A.cap.install === 'installed' && i.open ? i.open() : i.request()).then(s => { if (s === 'installed') { A.cap.install = s; A.render(); } }, () => {}); }
   });
   Object.assign(A.inputs, {

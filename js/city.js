@@ -47,7 +47,7 @@
   };
   /**
    * The whole skyline as SVG, at least `w` wide. `show` puts all lights 'on' for a preview, or lets them go 'out' once. Topics of the plan are lit buildings in path order, later levels stand in the haze.
-   * Returns { svg, width, at } where `at` maps a topic to the middle of its building.
+   * Returns { svg, width, at, flag } where `at` maps a topic to the middle of its building, and `flag` is the top of the flag on the current one.
    */
   C.draw = (st, cfg, day, o) => {
     const H = o.h || 250, sea = o.sea === undefined ? 34 : o.sea, base = H - sea, stats = E.topicStats(st, cfg, day), all = C.order(), at = {}, list = [];
@@ -62,11 +62,11 @@
       const y = base - b.h, x = b.x, s = b.s, here = b.t === o.here, L = E.lesson(b.t), card = st.t[b.t], learnt = card && card.S, mem = s.solved ? s.recall / s.solved : 0; at[b.t] = x + b.w / 2;
       return `<g class="b${b.front ? ' front' : ''}${here ? ' here' : ''}" data-topic="${b.t}" data-tip="${esc(L.name)}|${o.show === 'on' ? DR.ui.plural(s.total, 'problem') : `${s.solved} of ${s.total} solved${s.solved ? ', ' + C.word(mem) : ''}${learnt ? '' : '|Lesson not done yet'}`}"><path class="body" d="M${x} ${base}V${y}h${b.w}V${base}z${roof(b.i % 6, x, y, b.w)}"/><path class="edge" d="M${r1(x + b.w - 1.5)} ${y + 1}h1.500V${base}h-1.500z"/>${learnt ? `<path class="lamp" d="M${x} ${y}h${b.w}v1.800h${-b.w}z" fill="${C.glow(E.recallOn(card, day))}"/>` : ''}${windows(s.items, st, day, x, y, b.cols, o.fresh)}${o.show ? lights(b, x, y, o.show, Math.round(150 + x * 850 / W + rnd(b.i + 500) * 280)) : ''}</g>`;
     };
-    const here = list.find(b => b.t === o.here), id = o.id || 'city';
-    const beacon = here ? (() => { const x = r1(here.x + here.w / 2), top = base - here.h - (here.i % 6 === 1 ? 21 : 17), name = E.lesson(here.t).name, k = o.k || 1, half = (name.length * 3.9 + 16) * k, cx = Math.min(W - half - 4, Math.max(half + 4, x)); return `<g class="beacon"><path d="M${x} ${top + 4}V${top - 14}"/><circle cx="${x}" cy="${top + 4}" r="${r1(3.5 * k)}"/><rect x="${r1(cx - half)}" y="${r1(top - 13 - 25 * k)}" width="${r1(half * 2)}" height="${r1(25 * k)}" rx="${r1(12.5 * k)}"/><text x="${r1(cx)}" y="${r1(top - 13 - 7.8 * k)}" style="font-size:${r1(14 * k)}px">${esc(name)}</text></g>`; })() : '';
+    const here = list.find(b => b.t === o.here), id = o.id || 'city'; let flag = H;
+    const beacon = here ? (() => { const x = r1(here.x + here.w / 2), top = base - here.h - (here.i % 6 === 1 ? 21 : 17), name = E.lesson(here.t).name, k = o.k || 1; flag = top - 13 - 25 * k; const half = (name.length * 3.9 + 16) * k, cx = Math.min(W - half - 4, Math.max(half + 4, x)); return `<g class="beacon"><path d="M${x} ${top + 4}V${top - 14}"/><circle cx="${x}" cy="${top + 4}" r="${r1(3.5 * k)}"/><rect x="${r1(cx - half)}" y="${r1(top - 13 - 25 * k)}" width="${r1(half * 2)}" height="${r1(25 * k)}" rx="${r1(12.5 * k)}"/><text x="${r1(cx)}" y="${r1(top - 13 - 7.8 * k)}" style="font-size:${r1(14 * k)}px">${esc(name)}</text></g>`; })() : '';
     const solved = [...stats.values()].reduce((a, s) => a + s.solved, 0), total = [...stats.values()].reduce((a, s) => a + s.total, 0);
     const svg = `<svg class="city" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img"${o.show === 'on' ? ` data-key="goal-${cfg.goal}"` : ''} aria-label="${o.show === 'on' ? `Your city with all ${total} problems of this level solved: every window is lit.` : `Your city: ${solved} of ${total} windows are lit, one for each solved problem.`}"><defs><linearGradient id="${id}-f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient><mask id="${id}-m" maskUnits="userSpaceOnUse" x="0" y="${base}" width="${W}" height="${sea}"><rect x="0" y="${base}" width="${W}" height="${sea}" fill="url(#${id}-f)"/></mask></defs><path class="far" d="${far.join('')}"/><path class="haze" d="${haze.join('')}"/><g id="${id}-g">${B.map(building).join('')}${F.map(building).join('')}</g>${sea ? `<rect class="sea" x="-20" y="${base}" width="${W + 40}" height="${sea}"/><g mask="url(#${id}-m)" class="mirror" aria-hidden="true"><use href="#${id}-g" transform="translate(0 ${r1(base * 1.3)}) scale(1 -.3)"/></g><path class="shore" d="M-20 ${base}h${W + 40}"/>` : ''}${beacon}</svg>`;
-    return { svg: raw(svg.replace(/(\.\d)00\b/g, '$1')), width: W, at };
+    return { svg: raw(svg.replace(/(\.\d)00\b/g, '$1')), width: W, at, flag };
   };
 
   /** Stars and the big moon, drawn behind the city and fixed while the city scrolls. */
