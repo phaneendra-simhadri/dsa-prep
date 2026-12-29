@@ -50,7 +50,8 @@
     const off = el.getBoundingClientRect().top - e.a.y; if (Math.abs(off) > 1) { scrollBy(0, off); lastY = scrollY; } const row = el.closest('li'); if (row) row.classList.add('came'); return el;
   };
   /** A short slide in the direction of travel. */
-  A.slide = () => { const el = document.getElementById('page'), app = document.getElementById('app'); if (!el || !el.animate || U.reduced()) return; app.classList.add('moving'); const a = el.animate([{ opacity: 0.3, transform: `translateX(${A.way === 'back' ? -14 : 14}px)` }, { opacity: 1, transform: 'none' }], { duration: 190, easing: 'cubic-bezier(.3,.7,.2,1)' }); a.onfinish = a.oncancel = () => app.classList.remove('moving'); };
+  let sliding = null;   // one movement at a time, or the first one to end would uncover the second
+  A.slide = () => { const el = document.getElementById('page'), app = document.getElementById('app'); if (!el || !el.animate || U.reduced()) return; if (sliding) { sliding.onfinish = sliding.oncancel = null; sliding.cancel(); } app.classList.add('moving'); const a = sliding = el.animate([{ opacity: 0.3, transform: `translateX(${A.way === 'back' ? -14 : 14}px)` }, { opacity: 1, transform: 'none' }], { duration: 190, easing: 'cubic-bezier(.3,.7,.2,1)' }); a.onfinish = a.oncancel = () => { sliding = null; app.classList.remove('moving'); }; };
   /** The main page from which a lesson or problem was opened, or null when it was opened from the search. */
   A.root = () => { for (let i = T.at; i >= 0; i--) { const e = T.list[i]; if (!deep(e.h)) return A.parse(e.h).name; if (e.own) return null; } return null; };
   A.arrows = () => {
