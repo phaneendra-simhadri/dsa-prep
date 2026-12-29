@@ -4,8 +4,8 @@
   const E = DR.engine, S = DR.store, U = DR.ui, C = DR.city, A = DR.app, { html, raw, icon } = U;
   let sorted; const all = () => sorted = sorted || E.allUnits().flatMap(u => u.items);
   const card = p => A.state.p[p.s], noted = p => (A.state.n[p.s] || {}).text || '';
-  const STATES = [['all', 'All'], ['todo', 'To solve'], ['due', 'Due now'], ['fading', 'Fading'], ['done', 'Solved'], ['notes', 'With notes'], ['out', 'Left out']];
-  const inState = (p, k) => { const c = card(p), on = !!(c && c.S); return k === 'all' || (k === 'todo' ? !on && !(c && c.skip) : k === 'done' ? on : k === 'due' ? on && c.due <= A.day : k === 'fading' ? on && E.recallOn(c, A.day) < 0.85 : k === 'notes' ? !!noted(p) : !!(c && c.skip)); };
+  const STATES = [['all', 'All'], ['todo', 'To solve'], ['due', 'Due now'], ['fading', 'Fading'], ['done', 'Solved'], ['notes', 'With notes'], ['here', 'With tests here'], ['out', 'Left out']];
+  const inState = (p, k) => { const c = card(p), on = !!(c && c.S); return k === 'all' || (k === 'todo' ? !on && !(c && c.skip) : k === 'done' ? on : k === 'due' ? on && c.due <= A.day : k === 'fading' ? on && E.recallOn(c, A.day) < 0.85 : k === 'notes' ? !!noted(p) : k === 'here' ? A.desk() && A.tested(p.s) : !!(c && c.skip)); };
   const pickers = f => {
     const opt = (v, t, now) => html`<option value="${v}" ${String(now || '') === String(v) ? raw('selected') : ''}>${t}</option>`;
     return html`<div class="filters"><label class="grow"><span class="sr">Search problems</span><input type="search" data-input="find" data-k="q" value="${f.q || ''}" placeholder="Name, number or topic" autocomplete="off"></label>

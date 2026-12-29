@@ -21,7 +21,7 @@
       if (free.finish) fixes.push([`Move the date to ${U.full(E.str(free.finish + sprint + 1))}`, { target: E.str(free.finish + sprint + 1) }]);
     }
     return html`<div class="fields"><label>Date<input type="date" data-change="target" value="${cfg.target || ''}" min="${E.add(A.day, 1)}"></label>${cfg.target ? html`<label>Days kept free for revision before it<select data-change="sprint">${[0, 3, 5, 7, 10, 14, 21].map(n => html`<option value="${n}" ${n === sprint ? raw('selected') : ''}>${n}</option>`)}</select></label><button type="button" class="text-btn" data-do="no-target">Remove the date</button>` : ''}</div>
-    ${!f ? '' : f.ok ? html`<p class="fine">${icon('check', 18)} This fits, with ${f.spare > 0 ? U.plural(f.spare, 'day') + ' to spare' : 'no day to spare'}.</p>` : html`<div class="warn"><p><b>${U.plural(f.left, 'item')} would be left over</b> by ${U.full(cfg.target)}. Any one of these solves it:</p><ul class="fixes">${fixes.map(([t], i) => html`<li><span>${t}</span><button type="button" class="btn quiet small" data-do="fix" data-i="${i}">Do this</button></li>`)}</ul>${fixes.length ? '' : html`<p>The date is too close for any of the usual changes. Pick a later date or a smaller goal.</p>`}</div>`}${(A.ui.fixes = fixes.map(x => x[1]), '')}`;
+    ${!f ? '' : f.ok ? html`<p class="fine">${icon('check', 18)} This fits, with ${f.spare > 0 ? U.plural(f.spare, 'day') + ' to spare' : 'no day to spare'}.</p>` : html`<div class="warn"><p><b>${U.plural(f.left, 'item')} would be left over</b> by ${U.full(cfg.target)}.${f.trim ? ` Until you decide, the essential problems come first${f.core ? `, and ${f.core} of those would still be left` : '. All of those fit'}.` : ''} Any one of these solves it:</p><ul class="fixes">${fixes.map(([t], i) => html`<li><span>${t}</span><button type="button" class="btn quiet small" data-do="fix" data-i="${i}">Do this</button></li>`)}</ul>${fixes.length ? '' : html`<p>The date is too close for any of the usual changes. Pick a later date or a smaller goal.</p>`}</div>`}${(A.ui.fixes = fixes.map(x => x[1]), '')}`;
   };
   A.setMin = (days, m) => { const v = A.cfg.minutes.slice(); for (const d of days) v[d] = m; if (v.some(Boolean)) A.change({ minutes: v }); };
 
@@ -42,6 +42,8 @@
     after(root, moved) { if (moved) A.aim(root); }
   };
 
+  /** What was planned and what was done lately, in one sentence. */
+  const managed = () => { const v = E.past(A.state, A.cfg, A.day, 14).filter(d => d.meant), meant = v.reduce((s, d) => s + d.meant, 0), did = v.reduce((s, d) => s + d.did, 0); return v.length > 2 ? html`<p class="mute">In the last ${U.plural(v.length, 'study day')} you worked ${U.time(did)} of the ${U.time(meant)} you had planned.</p>` : ''; };
   const off = () => Object.keys(A.state.d).filter(k => A.state.d[k].off && k >= A.day).sort();
   A.views.plan = {
     title: 'Plan',
@@ -50,6 +52,7 @@
       return html`<div class="wrap narrow plan"><div class="page-head"><h1>Your plan</h1><p>${E.LEVELS[cfg.goal].name}, done by <b>${by(f)}</b>. Every change here moves the whole calendar at once. What you have already done always stays.</p></div>
       <section><h2>Goal</h2>${goals(cfg)}</section><section><h2>Starting point</h2><p class="mute">Levels below this are left out of the plan. You can still open them.</p>${starts(cfg)}</section>
       <section><h2>Study time</h2>${week(cfg)}</section>
+      <section><h2>When you fall behind</h2><label class="check"><input type="checkbox" data-change="auto" ${cfg.auto ? raw('checked') : ''}><span><b>Adjust the plan by itself</b><br>After several days that you could not finish, the next ones get shorter, and longer again with every day you finish. Revisions that have piled up are cleared first, and a topic that does not click yet slows down.</span></label>${managed()}</section>
       <section><h2>Target date</h2>${target(cfg)}</section>
       <section><h2>Problems</h2><label class="check"><input type="checkbox" data-change="essentials" ${cfg.essentials ? raw('checked') : ''}><span><b>Essential problems only</b><br>${size(Object.assign({}, cfg, { essentials: true }))} problems instead of ${size(Object.assign({}, cfg, { essentials: false }))}. Every pattern is still covered.</span></label></section>
       <section><h2>Revision</h2><div class="cards three" role="radiogroup" aria-label="Revision">${LOAD.map(([k, t, d]) => html`<button type="button" role="radio" aria-checked="${String(cfg.load === k)}" tabindex="${cfg.load === k ? 0 : -1}" class="card${cfg.load === k ? ' on' : ''}" data-do="set-load" data-k="${k}"><b>${t}</b><span>${d}</span></button>`)}</div></section>
@@ -72,7 +75,7 @@
     install: () => { const i = A.cap.desktop && A.cap.desktop.install; if (!i) return; (A.cap.install === 'installed' && i.open ? i.open() : i.request()).then(s => { if (s === 'installed') { A.cap.install = s; A.render(); } }, () => {}); }
   });
   Object.assign(A.inputs, {
-    week: el => A.setMin([+el.dataset.d], +el.value), target: el => { if (!el.value) A.change({ target: null }); else if (el.value > A.day) A.change({ target: el.value }); }, sprint: el => A.change({ sprint: +el.value }), essentials: el => A.change({ essentials: el.checked }), time: el => { if (el.value) A.change({ time: el.value }); },
+    week: el => A.setMin([+el.dataset.d], +el.value), target: el => { if (!el.value) A.change({ target: null }); else if (el.value > A.day) A.change({ target: el.value }); }, sprint: el => A.change({ sprint: +el.value }), essentials: el => A.change({ essentials: el.checked }), auto: el => A.change({ auto: el.checked }), time: el => { if (el.value) A.change({ time: el.value }); },
     restore: el => { const file = el.files && el.files[0]; if (!file) return; file.text().then(text => { const back = S.restore(text); A.ui.setup = null; U.toast('Your backup is restored.', { label: 'Undo', action: back, ms: 15000 }); A.render(); }).catch(e => U.toast(e.message)); el.value = ''; }
   });
   A.forms.off = form => { const from = form.from.value, to = form.to.value && form.to.value >= from ? form.to.value : from; if (!from || from < A.day) return; const n = Math.min(120, E.diff(from, to) + 1), put = {}; for (let i = 0; i < n; i++) { const d = E.add(from, i); put['d~' + d] = Object.assign({ entries: [] }, A.state.d[d], { off: 1 }); } S.put(put); form.reset(); U.toast(`${U.plural(n, 'day')} off. The plan has moved.`); };

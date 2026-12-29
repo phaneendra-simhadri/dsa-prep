@@ -4,7 +4,7 @@
  *
  * State:  { cfg, p: {slug: card}, t: {topic: card}, d: {'YYYY-MM-DD': day}, n: {slug: note} }
  * Card:   { S, D, last, due, reps, lapses, first, log: [{d, g, m}] }   S stability in days, D difficulty 1-10
- * Day:    { entries: [{id, kind, g, m, e, prev, at}], goal: {n, m}, off, min, extra }
+ * Day:    { entries: [{id, kind, g, m, e, prev, at}], goal: {n, m}, off, min, extra, stop, not: [keys] }
  */
 (function (DR) {
   'use strict';
@@ -118,12 +118,54 @@
   };
 
   /* ---------- the daily plan ---------- */
-  E.defaults = () => ({ goal: 2, start: 1, minutes: [90, 60, 60, 60, 60, 60, 90], target: null, sprint: 7, essentials: false, load: 'normal', skip: {}, time: '19:00', begun: null });
-  const budgetOn = (state, cfg, n) => {
+  E.defaults = () => ({ goal: 2, start: 1, minutes: [90, 60, 60, 60, 60, 60, 90], target: null, sprint: 7, essentials: false, auto: true, load: 'normal', skip: {}, time: '19:00', begun: null });
+  /** Minutes for one day. `ease` makes a day shorter, unless its time was chosen by hand. */
+  const budgetOn = (state, cfg, n, ease) => {
     const day = state.d[E.str(n)];
     if (day && day.off) return 0;
-    const base = day && day.min != null ? day.min : cfg.minutes[E.dow(n)];
-    return base + (day && day.extra || 0);
+    const own = day && day.min != null, base = own ? day.min : cfg.minutes[E.dow(n)];
+    return (own || !(ease < FULL) || base <= 15 ? base : Math.max(15, Math.round(base * ease / 5) * 5)) + (day && day.extra || 0);
+  };
+
+  /* ---------- the plan adjusts to what really gets done ---------- */
+  const LOW = 0.35, FULL = 0.9, GROW = 0.15;
+  const given = r => (r && r.entries || []).reduce((s, e) => s + Math.max(e.e || 0, e.m || 0), 0);
+  /** The study days before `day`, oldest first: how much time was meant and how much was given. */
+  E.past = (state, cfg, day, back = 28) => {
+    const end = E.num(day), used = Object.keys(state.d).filter(k => (state.d[k].entries || []).length && k < day).sort()[0], from = [cfg.begun, used].filter(k => k && k < day).sort()[0], out = [];
+    if (!from) return out;
+    for (let n = Math.max(E.num(from), end - back); n < end; n++) {
+      const key = E.str(n), r = state.d[key], own = !!(r && r.min != null), meant = r && r.off ? 0 : own ? r.min : cfg.minutes[E.dow(n)], did = given(r);
+      out.push({ day: key, meant, did, own, off: !!(r && r.off), any: !!(r && r.entries && r.entries.length), full: did > 0 && !(r && r.stop) && E.dayShare(state, key) >= 1 });
+    }
+    return out;
+  };
+  /** The share of the study time that fits right now. One bad day changes little, several in a row a lot, and every finished day brings some of it back. */
+  E.tempo = (state, cfg, day) => {
+    let f = 1, bad = false; const first = cfg.auto && Object.keys(state.d).filter(k => (state.d[k].entries || []).length && k < day).sort()[0]; if (!first) return f;
+    for (const d of E.past(state, cfg, day)) {
+      if (d.day < first) continue;                                     // whoever has not started yet has not fallen behind
+      if (!d.meant || d.own) continue;                                 // days off and days with a time chosen by hand say nothing
+      if (d.full || d.did >= FULL * d.meant) { f = Math.min(1, f + GROW); bad = false; }
+      else { const w = bad ? 0.35 : 0.1; f = Math.max(LOW, f * (1 - w) + w * Math.min(1, d.did / d.meant)); bad = true; }
+    }
+    return Math.round(f * 1000) / 1000;
+  };
+  /** Topics where at least two problems did not work out lately and are still open: { topic: day of the last one }. */
+  E.stuck = (state, cfg, day) => {
+    const n = {}, out = {}; if (!cfg.auto) return out;
+    for (const s in state.p) {
+      const c = state.p[s], l = c.log && c.log[c.log.length - 1], p = l && l.g === 1 && !c.skip && E.problem(s); if (!p || l.d >= day || E.diff(l.d, day) > 14) continue;
+      const v = n[p.k] = n[p.k] || { n: 0, d: l.d }; v.n++; if (l.d > v.d) v.d = l.d;
+    }
+    for (const k in n) if (n[k].n > 1) out[k] = n[k].d;
+    return out;
+  };
+  /** Harder new problems of a stuck topic wait a little, and its easier ones come first. */
+  const slower = (queue, stuck) => {
+    if (!Object.keys(stuck).length) return queue;
+    const head = queue.slice(0, 14), held = head.filter(q => q.kind === 'solve' && stuck[E.problem(q.id).k] && E.problem(q.id).d > 1).sort((a, b) => E.problem(a.id).d - E.problem(b.id).d), go = head.filter(q => !held.includes(q));
+    return go.slice(0, 4).concat(held, go.slice(4), queue.slice(14));
   };
   /** Everything not started yet, in path order. */
   E.queue = (state, cfg, pace) => {
@@ -137,22 +179,27 @@
   };
   /** Day by day from `from`, assuming revisions go well. Day `from` itself is planned from the same rules. */
   E.simulate = (state, cfg, from, opts = {}) => {
-    const { keep, share } = load(cfg), pace = opts.pace || E.pace(state), scale = opts.scale || 1;
+    const { keep, share } = load(cfg), pace = opts.pace || E.pace(state), scale = opts.scale || 1, stuck = opts.stuck || {}, not = new Set(opts.not || []); let ease = opts.ease || 1, heap = !!cfg.auto;
     const start = E.num(from), maxDays = opts.maxDays || 1100, minDays = opts.minDays || 1;
     const stopNew = cfg.target ? E.num(cfg.target) - (cfg.sprint || 0) : Infinity;
-    const queue = E.queue(state, cfg, pace), buckets = new Map(), days = [], unitEnd = {}, levelEnd = {};
-    let backlog = [], qi = 0, finish = queue.length ? null : start - 1;
+    let queue = slower(E.queue(state, cfg, pace), stuck); if (opts.trim) queue = queue.filter(q => q.kind === 'learn' || E.problem(q.id).e).concat(queue.filter(q => q.kind !== 'learn' && !E.problem(q.id).e));
+    const later1 = not.size ? queue.filter(q => not.has(E.key(q))) : []; if (later1.length) queue = queue.filter(q => !later1.includes(q));   // "not today"
+    const buckets = new Map(), days = [], unitEnd = {}, levelEnd = {};
+    let backlog = [], qi = 0, finish = queue.length + later1.length ? null : start - 1;
     const later = (c, n) => { const b = buckets.get(n); b ? b.push(c) : buckets.set(n, [c]); };
-    const enter = (kind, id, card) => { const due = E.num(card.due), c = { kind, id, S: card.S, D: card.D, last: E.num(card.last), due, m: E.minutes(kind, id) }; due <= start ? backlog.push(c) : later(c, due); };
+    const enter = (kind, id, card) => { const due = E.num(card.due), c = { kind, id, S: card.S, D: card.D, last: E.num(card.last), due, m: E.minutes(kind, id) }; if (kind === 'recall' && stuck[id] && card.last <= stuck[id]) c.now = 1; due <= start || c.now ? backlog.push(c) : later(c, due); };
     for (const s in state.p) if (state.p[s].due && !state.p[s].skip && E.problem(s)) enter('revise', s, state.p[s]);
     for (const t in state.t) if (state.t[t].due && E.lesson(t)) enter('recall', t, state.t[t]);
     for (let n = start; n - start < maxDays; n++) {
       if (buckets.has(n)) { backlog = backlog.concat(buckets.get(n)); buckets.delete(n); }
-      let budget = budgetOn(state, cfg, n); if (scale !== 1) budget = Math.round(budget * scale);
+      let budget = budgetOn(state, cfg, n, ease), wait = []; if (scale !== 1) budget = Math.round(budget * scale); if (budget > 0) ease = Math.min(1, ease + GROW);
+      if (n === start && not.size) { wait = backlog.filter(c => not.has(E.key(c))); backlog = backlog.filter(c => !wait.includes(c)); }
+      if (n === start + 1 && later1.length) queue.splice(qi, 0, ...later1);
       const items = [], open = n < stopNew && qi < queue.length; let used = 0;
       if (budget > 0) {
-        if (backlog.length > 1) { for (const c of backlog) c.age = (n - c.last) / c.S; backlog.sort((a, b) => b.age - a.age || a.due - b.due); }   // most faded first
-        const cap = open ? budget * share : budget + 5, rest = [];
+        if (backlog.length > 1) { for (const c of backlog) c.age = c.now ? 1e9 : (n - c.last) / c.S; backlog.sort((a, b) => b.age - a.age || a.due - b.due); }   // most faded first
+        if (heap && backlog.reduce((s, c) => s + c.m, 0) <= PILE * budget * share) heap = false;
+        const cap = open ? budget * (heap ? Math.max(share, 0.75) : share) : budget + 5, rest = [];   // a pile that is there at the start gets most of the day until it is small
         for (const c of backlog) (items.length === 0 || used + c.m <= cap) ? (items.push(c), used += c.m) : rest.push(c);
         backlog = rest;
         let fresh = 0;
@@ -163,17 +210,26 @@
           unitEnd[q.unit] = n; levelEnd[+q.unit.split('@')[1]] = n;
         }
         if (backlog.length) backlog = backlog.filter(c => used + c.m <= budget ? (items.push(c), used += c.m, false) : true);
-        if (qi === queue.length && finish === null) finish = n;
+        if (qi === queue.length && finish === null && !(n === start && later1.length)) finish = n;
       }
+      if (wait.length) backlog = backlog.concat(wait);
       days.push({ n, budget, used, items: items.map(c => ({ kind: c.kind, id: c.id, m: c.m, unit: c.unit })) });
       for (const c of items) {                                         // assume it went well, and book the next review
         const card = c.kind === 'solve' || c.kind === 'learn' ? E.step(null, 3, 0) : E.step(c, 3, n - c.last), due = n + Math.max(2, rawGap(card.S, keep));
         const kind = c.kind === 'solve' ? 'revise' : c.kind === 'learn' ? 'recall' : c.kind;
         later({ kind, id: c.id, S: card.S, D: card.D, last: n, due, m: E.minutes(kind, c.id) }, due);
       }
-      if (n - start + 1 >= minDays && (qi === queue.length || n >= stopNew)) break;
+      if (n - start + 1 >= minDays && (qi === queue.length && (n > start || !later1.length) || n >= stopNew)) break;
     }
-    return { days, finish, left: queue.length - qi, total: queue.length, unitEnd, levelEnd, pace };
+    return { days, finish, left: queue.length - qi, total: queue.length, unitEnd, levelEnd, pace, rest: queue.slice(qi) };
+  };
+  const PILE = 4;                                                      // days of revision that count as a pile
+  /** With a target date that not everything fits before, the essential problems come first. */
+  let known = null;
+  E.trim = (state, cfg, day, ease) => {
+    if (!cfg.auto || !cfg.target || cfg.essentials) return false;
+    if (known && known.p === state.p && known.t === state.t && known.cfg === cfg && known.day === day && known.ease === ease) return known.is;
+    const is = E.simulate(state, cfg, day, { ease }).left > 0; known = { p: state.p, t: state.t, cfg, day, ease, is }; return is;
   };
 
   /** The state as it was when the day began, so today's plan does not move while you work through it. */
@@ -191,31 +247,47 @@
   const RANK = { revise: 0, recall: 0, learn: 1, solve: 2 };
   /** Today's list: planned items with what is done, plus anything done beyond the plan. */
   E.todayPlan = (state, cfg, day) => {
-    const base = E.dayStart(state, day), sim = E.simulate(base, cfg, day, { maxDays: 1, minDays: 1, pace: E.pace(base) });
-    const rec = state.d[day] || {}, last = new Map(); for (const e of rec.entries || []) last.set(E.key(e), e);
-    const items = sim.days[0].items.map((x, i) => ({ kind: x.kind, id: x.id, m: x.m, unit: x.unit, i, entry: last.get(E.key(x)) || null }));
+    const rec = state.d[day] || {}, base = E.dayStart(state, day), ease = E.tempo(state, cfg, day), stuck = E.stuck(base, cfg, day), sim = E.simulate(base, cfg, day, { maxDays: 1, minDays: 1, pace: E.pace(base), ease, stuck, not: rec.not, trim: E.trim(base, cfg, day, ease) });
+    const last = new Map(); for (const e of rec.entries || []) last.set(E.key(e), e);
+    let items = sim.days[0].items.map((x, i) => ({ kind: x.kind, id: x.id, m: x.m, unit: x.unit, i, entry: last.get(E.key(x)) || null }));
     items.sort((a, b) => RANK[a.kind] - RANK[b.kind] || a.i - b.i);
+    const moved = rec.stop ? items.filter(x => !x.entry) : []; if (rec.stop) items = items.filter(x => x.entry);   // stopped for today: the rest moves on
     const planned = new Set(items.map(E.key)), extra = [...last.values()].filter(e => !planned.has(E.key(e)));
     const doneMin = (rec.entries || []).reduce((s, e) => s + (e.m || e.e || 0), 0);
-    return { day, items, extra, off: !!rec.off, budget: sim.days[0].budget, minutes: sim.days[0].used, done: items.filter(x => x.entry).length, doneMin, left: items.filter(x => !x.entry).reduce((s, x) => s + x.m, 0) };
+    return { day, items, extra, moved, stopped: !!rec.stop, ease, stuck, off: !!rec.off, budget: sim.days[0].budget, minutes: sim.days[0].used, done: items.filter(x => x.entry).length, doneMin, left: items.filter(x => !x.entry).reduce((s, x) => s + x.m, 0) };
   };
   /** From tomorrow on, starting from the state after today's work (what is still open today counts as done). */
   E.forecast = (state, cfg, day, opts) => {
     const today = E.todayPlan(state, cfg, day), p = Object.assign({}, state.p), t = Object.assign({}, state.t);
     for (const x of today.items) if (!x.entry) { const box = x.kind === 'learn' || x.kind === 'recall' ? t : p; box[x.id] = E.rate(box[x.id], 3, day, cfg); }
-    return Object.assign(E.simulate(Object.assign({}, state, { p, t }), cfg, E.add(day, 1), opts), { today });
+    const next = Object.assign({}, state, { p, t }), from = E.add(day, 1), ease = today.stopped ? today.ease : Math.min(1, today.ease + GROW);
+    return Object.assign(E.simulate(next, cfg, from, Object.assign({ ease, stuck: E.stuck(next, cfg, from), trim: E.trim(next, cfg, from, ease) }, opts)), { today });
+  };
+  /**
+   * What has changed since the last study day, for the note on the Today page:
+   *   missed   study days in a row without any work        open   what was left over on the last study day
+   *   was, now the day everything is finished, before and after   pile   minutes of revision that have piled up, and for how many days
+   */
+  E.news = (state, cfg, day) => {
+    const base = E.dayStart(state, day), past = E.past(base, cfg, day), out = { missed: 0, open: [], last: null, was: null, now: null, pile: null }; if (!past.length) return out;
+    let i = past.length - 1; while (i >= 0 && !past[i].any) { if (past[i].meant) out.missed++; i--; }
+    const last = i >= 0 ? past[i].day : past[0].day, plan = E.todayPlan(base, cfg, last); out.last = last; out.none = i < 0;
+    if (E.diff(last, day) <= 28) { out.open = plan.items.filter(x => !x.entry).concat(plan.moved); if (out.missed || out.open.length) { const f = c => E.simulate(c.s, cfg, c.d, { ease: 1 }).finish; out.was = E.forecast(base, cfg, last, { ease: 1 }).finish; out.now = f({ s: base, d: day }); } }
+    let due = 0, n = 0; for (const s in base.p) { const c = base.p[s]; if (c.due && c.due <= day && !c.skip && E.problem(s)) { due += E.minutes('revise', s); n++; } } for (const t in base.t) if (base.t[t].due && base.t[t].due <= day && E.lesson(t)) { due += 5; n++; }
+    const time = budgetOn(state, cfg, E.num(day), E.tempo(state, cfg, day)), part = Math.max(load(cfg).share, 0.75); if (cfg.auto && time && due > PILE * time * load(cfg).share) out.pile = { n, days: Math.ceil(due / (time * part)) };
+    return out;
   };
 
   /** Does the goal fit before the target date? If not, what would make it fit? */
   E.fit = (state, cfg, day) => {
     const last = E.num(day), run = (c, scale) => E.forecast(state, c, day, { scale, pace: E.pace(state) });   // the same view of today as the calendar
     const free = Object.assign({}, cfg, { target: null }), plain = run(free, 1);
-    const out = { finish: plain.finish, total: plain.total, ok: true, left: 0 };
+    const out = { finish: plain.finish, total: plain.total, ok: true, left: 0, trim: false };
     if (!cfg.target) return out;
     const stop = E.num(cfg.target) - (cfg.sprint || 0);
     out.ok = plain.finish !== null && plain.finish < stop; out.spare = plain.finish === null ? -Infinity : stop - 1 - plain.finish;
     if (out.ok) return out;
-    out.left = run(cfg, 1).left;
+    const real = run(cfg, 1); out.left = real.left; out.trim = !!cfg.auto && !cfg.essentials; out.core = real.rest.filter(q => q.kind === 'learn' || E.problem(q.id).e).length;   // how many essential ones do not fit either
     if (stop > last) {
       let lo = 1, hi = 8; const works = s => run(cfg, s).left === 0;
       if (works(hi)) { for (let i = 0; i < 7; i++) { const mid = (lo + hi) / 2; works(mid) ? hi = mid : lo = mid; } out.scale = Math.ceil(hi * 20) / 20; }
@@ -249,6 +321,45 @@
     }
     return out;
   };
+  /* ---------- practice sessions: one fitting problem after the other ---------- */
+  /** How hard a problem really is, from about 1 (easy) to 3 and more (hard). The contest rating says it better than the three words. */
+  E.hard = p => p.r ? clamp((p.r - 900) / 400, 0.7, 3.8) : p.d;
+  /** How safe somebody is in a topic, from 0 to 1: the last answers, newer ones counting more. Without any answer it is 0.5. */
+  E.strength = (state, topic) => {
+    const v = []; for (const s in state.p) { const c = state.p[s], p = c.log && c.log.length && E.problem(s); if (p && p.k === topic) for (const l of c.log.slice(-3)) v.push(l); }
+    let sum = 0.5, n = 1, w = 1; for (const l of v.sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : 0).slice(0, 10)) { sum += w * (l.g - 1) / 3; n += w; w *= 0.85; } return sum / n;
+  };
+  /**
+   * The next problem of a session. o: { done: [{ s, g }], left: minutes, not: [slugs], tested(slug) }
+   * Weak and fading problems come back first, mixed with new ones that are a step harder after a success and a step easier after a failure.
+   * The same topic does not come twice in a row, except for an easier problem after one that failed.
+   * Returns { s, kind, m, why, day, r, from }, where why is one of: weak, fading, easier, harder, weakest, new; or null.
+   */
+  E.nextDrill = (state, cfg, day, o) => {
+    const done = o.done || [], used = new Set(done.map(x => x.s).concat(o.not || [])), last = done[done.length - 1], lastP = last && E.problem(last.s), failed = last && last.g === 1, pace = E.pace(state), left = o.left === undefined ? 60 : o.left;
+    const units = E.path(cfg).filter(u => !u.skip), learned = new Set(Object.keys(state.t).filter(t => state.t[t].S)); if (!learned.size) for (const u of units.slice(0, 3)) learned.add(u.topic);
+    const seen = {}; for (const x of done) { const k = E.problem(x.s).k; seen[k] = (seen[k] || 0) + 1; }
+    const power = {}, strong = t => power[t] === undefined ? power[t] = E.strength(state, t) : power[t], weakest = [...learned].filter(t => t !== 'bigo').sort((a, b) => strong(a) - strong(b))[0];
+    const good = []; for (const s in state.p) { const c = state.p[s], l = c.log && c.log[c.log.length - 1], p = l && l.g > 2 && E.problem(s); if (p) good.push(E.hard(p)); } good.sort((a, b) => b - a);
+    let aim = good.length > 2 ? good.slice(0, Math.max(3, good.length >> 2)).reduce((a, b, i, v) => a + b / v.length, 0) : 1; for (const x of done) aim += [0, -0.5, -0.15, 0.25, 0.45][x.g]; aim = clamp(aim, 0.8, cfg.goal + 0.8);
+    let best = null, order = 0;
+    for (const u of units) if (learned.has(u.topic)) for (const p of u.items) {
+      const c = state.p[p.s], old = c && c.S, kind = old ? 'revise' : 'solve', m = E.minutes(kind, p.s, pace); order++; if (used.has(p.s) || c && c.skip || m > left + 5 || old && c.last >= day) continue;
+      const l = old && c.log[c.log.length - 1], r = old ? E.recallOn(c, day) : 0, hard = E.hard(p), h = {}; let score;
+      if (old && l.g < 3) { h.why = 'weak'; h.day = l.d; score = 4.2 - 0.4 * (l.g - 1) + (1 - r); }
+      else if (old) { if (r > 0.93) continue; h.why = 'fading'; h.r = r; score = 1.6 + (1 - r) * 5; }
+      else {
+        score = 2.6 - Math.abs(hard - aim) * 1.3 + (1 - strong(u.topic)) * 1.2; h.why = u.topic === weakest && strong(u.topic) < 0.5 ? 'weakest' : 'new';
+        if (last && last.g > 2 && hard > E.hard(lastP) + 0.2 && u.topic !== lastP.k) h.why = 'harder';
+        if (failed && u.topic === lastP.k && hard < E.hard(lastP) - 0.15) { h.why = 'easier'; score += 3.2; }
+      }
+      if (lastP && u.topic === lastP.k && h.why !== 'easier') score -= 1.6; score -= 0.45 * (seen[u.topic] || 0) + order * 0.0004; if (o.tested && o.tested(p.s)) score += 0.5;
+      if (last && last.kind === kind) score -= done.length > 1 && done[done.length - 2].kind === kind ? 3 : 0.4;   // at most two old or two new ones in a row
+      if (!best || score > best.score) best = Object.assign(h, { s: p.s, kind, m, score, from: lastP ? lastP.s : null });
+    }
+    return best;
+  };
+
   /** How many problems of the goal you could probably solve today. */
   E.readiness = (state, cfg, day) => {
     let total = 0, sum = 0, solved = 0;

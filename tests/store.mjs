@@ -14,15 +14,15 @@ const disk = () => { const m = new Map(); return { getItem: k => m.has(k) ? m.ge
 const wait = ms => new Promise(r => setTimeout(r, ms));
 /** Waits until something is true, at most two seconds. Many tests share one thread, so a fixed pause can be too short. */
 const until = async f => { for (let i = 0; i < 200 && !f(); i++) await wait(10); return f(); };
-/** Behaves like the artifact store: cached first answer, frozen data, live updates to every listener, one write per document at a time. Days and notes must arrive in lists of their own. */
+/** Behaves like the artifact store: cached first answer, frozen data, live updates to every listener, one write per document at a time. Days, notes and code must arrive in lists of their own. */
 const cloud = (opts = {}) => {
-  const data = new Map(), subs = { main: new Set(), days: new Set(), notes: new Set() }, open = new Set(), log = [], heard = { main: 0, days: 0, notes: 0 }, wants = id => id.startsWith('d~') ? 'days' : id.startsWith('n~') ? 'notes' : 'main'; let fail = opts.fail || 0;
+  const data = new Map(), subs = { main: new Set(), days: new Set(), notes: new Set(), code: new Set() }, open = new Set(), log = [], heard = { main: 0, days: 0, notes: 0, code: 0 }, wants = id => id.startsWith('d~') ? 'days' : id.startsWith('n~') ? 'notes' : id.startsWith('c~') ? 'code' : 'main'; let fail = opts.fail || 0;
   const snap = list => ({ docs: [...data].filter(([id]) => wants(id) === list).map(([id, d]) => ({ id, exists: true, data: () => Object.freeze(plain(d)) })), metadata: { fromCache: false, hasPendingWrites: false } });
   const col = list => ({ doc: id => ({ set: async d => { assert.match(id, /^[A-Za-z0-9_.~:@+-]+$/); assert.equal(list, wants(id), id + ' in the wrong list'); assert.ok(heard[list], 'written before the list was read: ' + id); assert.ok(!open.has(id), 'two writes at once on ' + id); assert.equal(JSON.stringify(plain(d)), JSON.stringify(d)); open.add(id); await wait(2); open.delete(id); if (opts.reject) throw { code: opts.reject }; if (fail-- > 0) throw { code: 'unavailable' }; log.push(id); data.set(id, plain(d)); for (const f of subs[list]) f(snap(list)); } }),
     onSnapshot: (next, error) => {
       if (opts.drop && opts.drop[list] > 0) { opts.drop[list]--; setTimeout(() => error({ code: 'unavailable' }), 3); return () => {}; } if (opts.revoke === list) { setTimeout(() => error({ code: 'revoked' }), 3); return () => {}; }
       subs[list].add(next); if (opts.cached) setTimeout(() => next({ docs: [], metadata: { fromCache: true } }), 1); if (!opts.silent) setTimeout(() => { heard[list]++; next(snap(list)); }, opts.late && opts.late[list] || opts.delay || 5); return () => subs[list].delete(next); } });
-  return { data, log, claude: { use: async n => n === 'db' ? (opts.none ? null : { collection: p => { const list = { 'data/users/u1': 'main', 'data/users/u1/lists/days': 'days', 'data/users/u1/lists/notes': 'notes' }[p]; assert.ok(list, 'unknown list ' + p); return col(list); } }) : { id: async () => 'u1' } } };
+  return { data, log, claude: { use: async n => n === 'db' ? (opts.none ? null : { collection: p => { const list = { 'data/users/u1': 'main', 'data/users/u1/lists/days': 'days', 'data/users/u1/lists/notes': 'notes', 'data/users/u1/lists/code': 'code' }[p]; assert.ok(list, 'unknown list ' + p); return col(list); } }) : { id: async () => 'u1' } } };
 };
 const open = (DR, o) => new Promise(ok => DR.store.start({ ...o, ready: found => ok(found) }));
 let n = 0; const test = async (name, f) => { try { await f(); n++; } catch (e) { console.log('FAILED ' + name); throw e; } };
@@ -64,9 +64,9 @@ await Promise.all([
     a.store.start({ storage: disk(), claude: c.claude, ready: () => ready++ }); await wait(30); assert.equal(ready, 0); assert.equal(a.store.sync, 'loading'); a.store.put({ 'p~two-sum': card(a), 'd~2026-12-20': { entries: [{ id: '3sum', kind: 'solve', g: 3, at: 3, prev: null }] } });
     assert.ok(await until(() => c.log.length)); assert.deepEqual(c.log, ['p~two-sum']); assert.notEqual(a.store.sync, 'synced'); assert.ok(await until(() => a.store.sync === 'synced'), 'stuck at ' + a.store.sync); assert.equal(ready, 1); assert.deepEqual(plain(a.store.state.d['2026-12-20'].entries.map(e => e.id)), ['two-sum', '3sum']); assert.equal(c.data.get('d~2026-12-20').entries.length, 2);
   }),
-  test('cloud: days and notes have their own lists, and none can outgrow a whole read', async () => {
-    const c = cloud(), a = tab(), b = tab(); await open(a, { storage: disk(), claude: c.claude }); await open(b, { storage: disk(), claude: c.claude }); a.store.put({ cfg: cfg(a), 'p~two-sum': card(a), 't~arrays': card(a), 'n~two-sum': { text: 'map' }, 'd~2026-12-24': { entries: [] } });
-    assert.ok(await until(() => a.store.sync === 'synced' && c.data.size === 5 && b.store.state.n['two-sum']));  assert.deepEqual(plain(b.store.state), plain(a.store.state)); assert.equal(b.store.state.n['two-sum'].text, 'map'); const units = a.engine.allUnits(), most = 1 + units.flatMap(u => u.items).length + new Set(units.map(u => u.topic)).size; assert.ok(most > 600 && most < 1000, 'main list: ' + most);
+  test('cloud: days, notes and code have their own lists, and none can outgrow a whole read', async () => {
+    const c = cloud(), a = tab(), b = tab(); await open(a, { storage: disk(), claude: c.claude }); await open(b, { storage: disk(), claude: c.claude }); a.store.put({ cfg: cfg(a), 'p~two-sum': card(a), 't~arrays': card(a), 'n~two-sum': { text: 'map' }, 'd~2026-12-24': { entries: [] }, 'c~two-sum': { text: 'x = 1' } });
+    assert.ok(await until(() => a.store.sync === 'synced' && c.data.size === 6 && b.store.state.n['two-sum'] && b.store.state.c['two-sum']));  assert.deepEqual(plain(b.store.state), plain(a.store.state)); assert.equal(b.store.state.n['two-sum'].text, 'map'); const units = a.engine.allUnits(), most = 1 + units.flatMap(u => u.items).length + new Set(units.map(u => u.topic)).size; assert.ok(most > 600 && most < 1000, 'main list: ' + most);
   }),
   test('cloud: a listener that dies is replaced', async () => { const c = cloud({ drop: { days: 1, main: 1 } }), a = tab(); c.data.set('cfg', { ...plain(cfg(a)), goal: 3, u: 10 }); const found = await open(a, { storage: disk(), claude: c.claude }); assert.equal(found, true); assert.equal(a.store.sync, 'synced'); a.store.put({ 'd~2026-12-24': { entries: [] } }); assert.ok(await until(() => c.log.length)); assert.deepEqual(c.log, ['d~2026-12-24']); }),
   test('cloud: losing the store keeps the page working in this browser', async () => { const c = cloud({ revoke: 'notes' }), d = disk(), a = tab(); await open(a, { storage: d, claude: c.claude }); assert.equal(a.store.sync, 'blocked'); await wait(20); a.store.put({ cfg: cfg(a) }); await wait(20); a.store.flush(); assert.equal(a.store.sync, 'blocked'); assert.deepEqual(c.log, []); assert.ok(JSON.parse(d.getItem('skyline.v1')).docs.cfg); }),
@@ -76,11 +76,20 @@ await Promise.all([
     const a = tab(); await open(a, { storage: disk() }); a.store.put({ cfg: cfg(a), 'p~two-sum': card(a), 'n~two-sum': { text: 'use a map <b>' } }); const file = a.store.backup(), was = plain(a.store.state);
     a.store.put({ 'p~3sum': card(a), 'n~two-sum': null }); const undo = a.store.restore(file); assert.equal(a.store.state.p['3sum'], undefined); assert.equal(a.store.state.n['two-sum'].text, 'use a map <b>'); undo(); assert.ok(a.store.state.p['3sum']); assert.equal(a.store.state.n['two-sum'], undefined);
     for (const bad of ['', '[]', '{"app":"other"}', '{"app":"skyline","docs":{}}']) assert.throws(() => a.store.restore(bad), /backup/); assert.ok(was.p['two-sum']);
-    const again = a.store.reset(); assert.equal(a.store.state.cfg, null); assert.deepEqual(plain(a.store.state), { cfg: null, p: {}, t: {}, d: {}, n: {} }); again(); assert.ok(a.store.state.cfg);
+    const again = a.store.reset(); assert.equal(a.store.state.cfg, null); assert.deepEqual(plain(a.store.state), { cfg: null, p: {}, t: {}, d: {}, n: {}, c: {} }); again(); assert.ok(a.store.state.cfg);
+  }),
+  test('code: a draft never loses the last solution that passed', async () => {
+    const S = tab().store, old = { text: 'a', done: 'a', ok: '2026-12-20', u: 5 }; assert.deepEqual(plain(S.clean('c~two-sum', old)), old); assert.deepEqual(plain(S.clean('c~two-sum', { text: 'a', done: 'a', ok: 'soon', u: 5 })), { text: 'a', u: 5 }); assert.equal(S.clean('c~two-sum', { text: 'x'.repeat(30000), u: 1 }).text.length, 20000);
+    assert.deepEqual(plain(S.merge('c~two-sum', old, { text: 'b', u: 9 })), { text: 'b', done: 'a', ok: '2026-12-20', u: 9 }); assert.deepEqual(plain(S.merge('c~two-sum', old, { text: 'b', done: 'b', ok: '2026-12-21', u: 9 })), { text: 'b', done: 'b', ok: '2026-12-21', u: 9 }); assert.equal(S.merge('c~two-sum', old, { x: 1, u: 9 }).x, 1);
+  }),
+  test('answers to questions and code from memory are kept, also from two places', async () => {
+    const S = tab().store, note = (v, u) => ({ text: JSON.stringify(v), u }), day = { entries: [{ id: 'write:arrays/0', kind: 'drill', at: 5, ok: 1, n: 1, m: 3 }, { id: 'questions', kind: 'drill', at: 6, ok: 4, n: 6, m: 8 }] };
+    assert.deepEqual(plain(S.clean('d~2026-12-24', day)).entries.map(e => [e.id, e.ok, e.n]), [['write:arrays/0', 1, 1], ['questions', 4, 6]]); assert.deepEqual(plain(S.clean('n~talk', note({ 'arrays/0': 3 }, 1))), note({ 'arrays/0': 3 }, 1));
+    for (const [a, b] of [[note({ 'arrays/0': 1, 'arrays/1': 2 }, 1), note({ 'arrays/0': 3 }, 9)], [note({ 'arrays/0': 3 }, 9), note({ 'arrays/0': 1, 'arrays/1': 2 }, 1)]]) assert.deepEqual(JSON.parse(S.merge('n~talk', a, b).text), { 'arrays/0': 3, 'arrays/1': 2 }); assert.equal(S.merge('n~talk', { text: 'x', u: 1 }, note({}, 9)).text, '{}'); assert.equal(S.merge('n~two-sum', { text: 'a', u: 1 }, { text: 'b', u: 9 }).text, 'b');
   }),
   test('a reset stays a reset after reloading and on other devices', async () => {
     const c = cloud(), d = disk(), a = tab(); await open(a, { storage: d, claude: c.claude }); a.store.put({ cfg: cfg(a), 'p~two-sum': card(a), 'd~2026-12-24': { entries: [] } }); await wait(40); a.store.reset(); await wait(40); a.store.flush();
-    const b = tab(); assert.equal(await open(b, { storage: disk(), claude: c.claude }), false); assert.deepEqual(plain(b.store.state), { cfg: null, p: {}, t: {}, d: {}, n: {} }); const again = tab(); assert.equal(await open(again, { storage: d }), false);
+    const b = tab(); assert.equal(await open(b, { storage: disk(), claude: c.claude }), false); assert.deepEqual(plain(b.store.state), { cfg: null, p: {}, t: {}, d: {}, n: {}, c: {} }); const again = tab(); assert.equal(await open(again, { storage: d }), false);
     assert.equal(a.store.merge('d~2026-12-24', { x: 1, u: 9 }, { u: 5, entries: [] }).x, 1);
   }),
   test('damaged documents are dropped or repaired', async () => {

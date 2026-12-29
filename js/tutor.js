@@ -8,13 +8,15 @@
     m: { title: 'Your interviewer', starters: ['I am ready. Give me the problem', 'I have a question about the input', 'Here is my plan', 'Here is my code'] }
   };
   const PY = 'The student writes Python only. Use Python for all code. Use short paragraphs, plain words and at most about 150 words unless they ask for more. Write O(n) costs in plain text. No tables, no LaTeX, no headings.';
+  /** The code in the editor and the last test result, so that nobody has to paste anything. */
+  const bench = id => A.desk() ? A.benchBrief(id) : '';
   /** What Claude needs to know about the page the student is on. */
   const brief = key => {
     const kind = key[0], id = key.slice(2);
     if (kind === 't') { const L = E.lesson(id); return `You are a patient tutor for data structures and algorithms. ${PY} The student is reading the lesson "${L.name}". Its key line: ${L.line} Steps: ${L.steps.join(' ')} Teach by asking and by small examples.`; }
     const p = E.problem(id), L = E.lesson(p.k), c = A.state.p[id], facts = `LeetCode ${p.n}, "${p.t}" (${U.DIFF[p.d]}). In short: ${p.g}`;
-    if (kind === 'm') return `You are a friendly but strict software engineering interviewer running a mock coding interview. ${PY} The problem: ${facts} For you only: a good solution is: ${p.a} It costs time ${p.c[0]}, extra space ${p.c[1]}. State the problem with one small example, then wait. Ask about the plan and its cost before any code. Never give the solution away. If the candidate is stuck for long, give one small nudge. When they show code, look for bugs and ask them to test it by hand. When they say they are finished, score understanding, approach, code and testing from 1 to 4 with one sentence each, and name the one thing to practise next.`;
-    return `You are a patient tutor for data structures and algorithms. ${PY} The student works on ${facts} The topic is ${L.name}. For you: a good approach is: ${p.a} It costs time ${p.c[0]}, extra space ${p.c[1]}.${c && c.S ? ' They have solved it before and are revising it.' : ' They have not solved it yet, so do not give the full solution unless they ask for it directly.'} Prefer the smallest hint that gets them moving. If they paste code, find the first real mistake and show an input that breaks it.`;
+    if (kind === 'm') return `You are a friendly but strict software engineering interviewer running a mock coding interview. ${PY} The problem: ${facts} For you only: a good solution is: ${p.a} It costs time ${p.c[0]}, extra space ${p.c[1]}. State the problem with one small example, then wait. Ask about the plan and its cost before any code. Never give the solution away. If the candidate is stuck for long, give one small nudge. When they show code, look for bugs and ask them to test it by hand. When they say they are finished, score understanding, approach, code and testing from 1 to 4 with one sentence each, and name the one thing to practise next.${bench(id)}`;
+    return `You are a patient tutor for data structures and algorithms. ${PY} The student works on ${facts} The topic is ${L.name}. For you: a good approach is: ${p.a} It costs time ${p.c[0]}, extra space ${p.c[1]}.${c && c.S ? ' They have solved it before and are revising it.' : ' They have not solved it yet, so do not give the full solution unless they ask for it directly.'} Prefer the smallest hint that gets them moving. If you see their code, find the first real mistake and show an input that breaks it.${bench(id)}`;
   };
   A.tutor = key => {
     const m = MODES[key[0]];
@@ -71,7 +73,7 @@
     root.addEventListener('input', e => { if (e.target.tagName === 'TEXTAREA') C.draft = e.target.value; });
     root.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target.tagName === 'TEXTAREA' && !e.target.value.includes('\n')) { e.preventDefault(); send(e.target.value); } });
     root.addEventListener('click', e => {
-      const say = e.target.closest('[data-say]'), copy = e.target.closest('[data-copy]'); if (say) { const t = say.dataset.say; if (/^(I have an idea|Check my code|Here is|I have a question)/.test(t)) { const a = root.querySelector('textarea'); a.value = C.draft = t.replace(/\. Is it right\?$/, ': ').replace(/^(Check my code|Here is my (plan|code))$/, '$1:\n'); a.focus(); a.setSelectionRange(a.value.length, a.value.length); } else send(t); }
+      const say = e.target.closest('[data-say]'), copy = e.target.closest('[data-copy]'); if (say) { const t = say.dataset.say; if (/^(Check my code|Here is my code)$/.test(t) && A.desk() && A.touched(key.slice(2))) send(t + '. It is in the editor.'); else if (/^(I have an idea|Check my code|Here is|I have a question)/.test(t)) { const a = root.querySelector('textarea'); a.value = C.draft = t.replace(/\. Is it right\?$/, ': ').replace(/^(Check my code|Here is my (plan|code))$/, '$1:\n'); a.focus(); a.setSelectionRange(a.value.length, a.value.length); } else send(t); }
       else if (copy) U.copy(copy.nextElementSibling.textContent).then(() => U.toast('Copied.'), () => U.toast('Copying is blocked here.')); else if (e.target.closest('[data-stop]')) { C.busy && C.busy.abort(); } else if (e.target.closest('[data-new]')) { A.ui.chat[key] = []; C.note = ''; C.draw(); }
     });
     C.draw();

@@ -13,25 +13,27 @@
   A.ladder = p => { const n = A.ui.hints[p.s] || 0; return html`<div class="ladder">${n ? html`<dl>${RUNGS.slice(0, n).map(([t, f]) => html`<div data-key="${t}"><dt>${t}</dt><dd>${f(p)}</dd></div>`)}</dl>` : ''}${n < 3 ? html`<button type="button" class="pill" data-do="hint" data-id="${p.s}">${icon('bulb', 18)}${['Show a hint', 'Show the approach', 'Show the cost'][n]}</button>` : ''}${n > 1 ? html`<a class="quiet-link" href="#t-${p.k}" ${A.resume(p.k, { k: 'code' })}>${icon('code', 18)}The code for ${E.lesson(p.k).name.toLowerCase()}</a>` : ''}</div>`; };
   /** Four answers with the day each one brings the work back. */
   A.rating = (x, o) => {
-    const prev = A.card(x), t = prev && prev.last ? Math.max(0, E.diff(prev.last, A.day)) : 0, gaps = E.gaps(prev && prev.S ? prev : null, t, A.cfg), used = !isTopic(x) && (A.ui.hints[x.id] || 0) >= 2, ms = A.spent(x.id), typed = A.ui.minutes[x.id];
+    const tip = isTopic(x) || !A.desk() ? null : A.suggest(x.id), prev = A.card(x), t = prev && prev.last ? Math.max(0, E.diff(prev.last, A.day)) : 0, gaps = E.gaps(prev && prev.S ? prev : null, t, A.cfg), used = !isTopic(x) && (A.ui.hints[x.id] || 0) >= 2, ms = A.spent(x.id), typed = A.ui.minutes[x.id];
     return html`<div class="rate" role="group" aria-label="${o && o.ask || 'How did it go?'}"><div class="rate-top"><h4>${o && o.ask || 'How did it go?'}</h4>${isTopic(x) ? '' : html`<label class="mins">Minutes<input inputmode="numeric" data-input="minutes" data-id="${x.id}" value="${typed !== undefined ? typed : ms || ''}" placeholder="${E.minutes(x.kind === 'solve' ? 'solve' : 'revise', x.id, 1)}" maxlength="3" autocomplete="off"></label>`}</div>
-      <div class="rates">${RATE[box(x)].map((r, g) => r && html`<button type="button" class="rate-btn g${g}" data-do="rate" data-kind="${x.kind}" data-id="${x.id}" data-g="${g}"><b>${r[0]}</b><span>${r[1]}</span><small>${U.gap(gaps[g - 1]).replace(/^in /, 'Again in ').replace(/^tomorrow/, 'Again tomorrow')}</small></button>`)}</div>${used ? html`<p class="note">You read the approach, so <b>With help</b> is the honest answer. The app plans better with honest answers.</p>` : ''}</div>`;
+      <div class="rates">${RATE[box(x)].map((r, g) => r && html`<button type="button" class="rate-btn g${g}${tip && tip[0] === g ? ' tip' : ''}" data-do="rate" data-kind="${x.kind}" data-id="${x.id}" data-g="${g}"><b>${r[0]}</b><span>${r[1]}</span><small>${U.gap(gaps[g - 1]).replace(/^in /, 'Again in ').replace(/^tomorrow/, 'Again tomorrow')}</small></button>`)}</div>${tip ? html`<p class="note">${tip[1]}, so <b>${RATE.p[tip[0]][0]}</b> fits best.</p>` : used ? html`<p class="note">You read the approach, so <b>With help</b> is the honest answer. The app plans better with honest answers.</p>` : ''}</div>`;
   };
   const doneLine = (x, e) => { const c = A.card(x); return html`<div class="done-line"><span class="done-what">${icon('check', 18)}<span><b>${RATE[box(x)][e.g][0]}</b>${e.m ? ` in ${U.time(e.m)}` : ''}.${c && c.due ? html` Next time ${U.near(c.due, A.day)}.` : ''}</span></span><button type="button" class="text-btn" data-do="undo" data-day="${A.day}" data-at="${e.at}">Undo</button></div>`; };
   A.doneLine = doneLine;
 
+  /** One task that does not fit today. Only for what is really planned for today. */
+  const later = x => A.route.name === 'today' && A.plan().items.some(y => E.key(y) === E.key(x)) ? html`<button type="button" class="text-btn" data-do="not-today" data-id="${E.key(x)}">Not today</button>` : '';
   A.solvePanel = (x, o) => {
-    const p = E.problem(x.id), full = o && o.full;
-    return html`<div class="work" data-key="w-${x.kind}-${x.id}"><p class="gist">${rich(p.g)}</p>
+    const p = E.problem(x.id), full = o && o.full, bench = A.desk() && A.tested(p.s);
+    return html`<div class="work" data-key="w-${x.kind}-${x.id}">${full && bench ? '' : html`<p class="gist">${rich(p.g)}</p>`}
       ${x.kind === 'revise' ? html`<p class="how">Say the idea and its cost out loud first. If that works, write the code again without looking.</p>` : ''}
-      <div class="work-go">${A.link(p)}${clock(p.s)}${A.video(p)}${full ? '' : html`<a class="quiet-link" href="#p-${p.s}">Notes and history</a>`}</div>
+      <div class="work-go">${bench ? html`${full ? '' : html`<a class="btn" href="#p-${p.s}">${icon('code', 18)}${A.touched(p.s) && !x.entry ? 'Go on here' : 'Solve it here'}</a>`}${A.link(p, 'btn quiet')}` : A.link(p)}${clock(p.s)}${A.video(p)}${full ? '' : html`<a class="quiet-link" href="#p-${p.s}">Notes and history</a>${x.entry ? '' : later(x)}`}</div>
       ${A.ladder(p)}${x.entry ? html`${doneLine(x, x.entry)}${full ? A.onward(E.key(x)) : ''}` : A.rating(x)}</div>`;
   };
   A.recallPanel = x => {
     const L = E.lesson(x.id), open = A.ui.recall[x.id];
     return html`<div class="work" data-key="w-recall-${x.id}"><p class="gist">Without looking, say out loud: when do you use ${L.name}, what are the steps, what does it cost, and what goes wrong?</p>
       ${open ? html`<div class="answers"><p class="line">${rich(L.line)}</p><h4>Use it when you see</h4><ul>${L.cues.map(t => html`<li>${rich(t)}</li>`)}</ul><h4>Steps</h4><ol>${L.steps.map(t => html`<li>${rich(t)}</li>`)}</ol><h4>Cost</h4><p>${L.cost.map(([a, b], i) => html`${i ? '; ' : ''}${rich(a)}: ${U.pow(b)}`)}</p><h4>Traps</h4><ul>${L.traps.map(t => html`<li>${rich(t)}</li>`)}</ul></div>` : ''}
-      <div class="work-go">${open ? '' : html`<button type="button" class="btn" data-do="recall" data-id="${x.id}">Show me the answers</button>`}<a class="quiet-link" href="#t-${x.id}">Open the lesson</a></div>${x.entry ? doneLine(x, x.entry) : open ? A.rating(x, { ask: 'How much of it did you have?' }) : ''}</div>`;
+      <div class="work-go">${open ? '' : html`<button type="button" class="btn" data-do="recall" data-id="${x.id}">Show me the answers</button>`}<a class="quiet-link" href="#t-${x.id}">Open the lesson</a>${x.entry ? '' : later(x)}</div>${x.entry ? doneLine(x, x.entry) : open ? A.rating(x, { ask: 'How much of it did you have?' }) : ''}</div>`;
   };
   A.panel = (x, o) => x.kind === 'recall' ? A.recallPanel(x) : A.solvePanel(x, o);
 
@@ -55,7 +57,7 @@
     'open-task': el => { const k = el.dataset.id; A.ui.open = A.ui.open === k ? null : k; A.render(); },
     rate: el => {
       const { kind, id } = el.dataset, g = +el.dataset.g, raw = A.ui.minutes[id], m = raw !== undefined ? parseInt(raw, 10) || 0 : A.spent(id), key = E.key({ kind, id });
-      delete A.ui.minutes[id]; A.ui.ask = null; A.ui.recall[id] = false; const r = A.log(kind, id, g, m), at = A.state.d[A.day].entries.at(-1).at, next = A.nextUp(); A.ui.open = A.route.name === 'today' && next && next.kind !== 'learn' ? E.key(next) : null; A.render();
+      delete A.ui.minutes[id]; A.ui.ask = null; if (A.rated) A.rated(id); A.ui.recall[id] = false; const r = A.log(kind, id, g, m), at = A.state.d[A.day].entries.at(-1).at, next = A.nextUp(); A.ui.open = A.route.name === 'today' && next && next.kind !== 'learn' ? E.key(next) : null; A.render();
       const p = kind === 'solve' || kind === 'revise' ? E.problem(id) : null, when = U.near(r.card.due, A.day).replace(/^\d/, 'on $&');
       U.toast(r.full ? html`<b>That was everything for today.</b> The moon is full.` : p && r.first ? html`<b>A new window is lit.</b> ${p.t} comes back ${when}.` : html`<b>${A.name({ kind, id })}</b> comes back ${when}.`, { art: p ? C.mini(p.k, A.state, A.day, id) : C.moon(A.plan().items.length ? A.plan().done / A.plan().items.length : 1, 36), label: 'Undo', action: () => { A.unlog(A.day, at); A.ui.open = A.route.name === 'today' ? key : A.ui.open; A.render(); } });
       if (r.full) { document.body.classList.add('celebrate'); setTimeout(() => document.body.classList.remove('celebrate'), 5200); if (A.route.name === 'today') scrollTo({ top: 0, behavior: U.reduced() ? 'auto' : 'smooth' }); }

@@ -3,6 +3,7 @@
  *   cfg            the plan settings
  *   p~<slug>       one problem's card        t~<topic>   one lesson's card
  *   d~YYYY-MM-DD   one study day             n~<slug>    a note
+ *   c~<slug>       code: `text` is what stands in the editor, `done` the last solution that passed all tests, on day `ok`; `on` is the day when the same text was written again
  * A copy always lives in this browser. When the page runs as a Claude artifact the same documents are
  * also kept in the viewer's private store, so they follow them to other devices. Newer documents win,
  * and the histories of two devices are joined, so nothing that was logged gets lost.
@@ -26,22 +27,23 @@
   const clean = (key, doc) => {
     if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null;
     const u = num(doc.u, 0, 8.64e15, 0); let out;
-    if (doc.x) return key === 'cfg' || /^[ptn]~[a-z0-9-]{1,120}$/.test(key) || (key.slice(0, 2) === 'd~' && DATE.test(key.slice(2))) ? { x: 1, u } : null;   // removed
+    if (doc.x) return key === 'cfg' || /^[ptnc]~[a-z0-9-]{1,120}$/.test(key) || (key.slice(0, 2) === 'd~' && DATE.test(key.slice(2))) ? { x: 1, u } : null;   // removed
     if (key === 'cfg') {
       const d = DR.engine.defaults(); out = {};
       out.goal = num(doc.goal, 1, 4, d.goal) | 0; out.start = Math.min(out.goal, num(doc.start, 1, 4, 1) | 0);
       out.minutes = Array.isArray(doc.minutes) && doc.minutes.length === 7 ? doc.minutes.map(m => num(m, 0, 600, 60) | 0) : d.minutes;
       if (!out.minutes.some(m => m > 0)) out.minutes = d.minutes;
-      out.target = DATE.test(doc.target) ? doc.target : null; out.sprint = num(doc.sprint, 0, 30, d.sprint) | 0; out.essentials = !!doc.essentials;
+      out.target = DATE.test(doc.target) ? doc.target : null; out.sprint = num(doc.sprint, 0, 30, d.sprint) | 0; out.essentials = !!doc.essentials; out.auto = doc.auto !== false;
       out.load = DR.engine.LOADS[doc.load] ? doc.load : 'normal'; out.time = /^([01]\d|2[0-3]):[0-5]\d$/.test(doc.time) ? doc.time : d.time; out.begun = DATE.test(doc.begun) ? doc.begun : null;
       out.skip = {}; if (doc.skip && typeof doc.skip === 'object') for (const k in doc.skip) if (/^[a-z0-9-]+@[1-4]$/.test(k)) out.skip[k] = doc.skip[k] ? 1 : 0;
     } else if (/^[pt]~[a-z0-9-]{1,120}$/.test(key)) { out = cleanCard(doc); if (!out) return null; }
     else if (/^n~[a-z0-9-]{1,120}$/.test(key)) out = { text: str(doc.text, 20000) };
+    else if (/^c~[a-z0-9-]{1,120}$/.test(key)) { out = { text: str(doc.text, 20000) }; if (typeof doc.done === 'string' && DATE.test(doc.ok)) { out.done = str(doc.done, 20000); out.ok = doc.ok; if (DATE.test(doc.on)) out.on = doc.on; } }
     else if (key.slice(0, 2) === 'd~' && DATE.test(key.slice(2))) {
       out = { entries: (Array.isArray(doc.entries) ? doc.entries : []).filter(e => e && KINDS[e.kind] && typeof e.id === 'string' && e.id.length < 130).slice(0, 400).map(e => {
         const o = { id: e.id, kind: e.kind, at: num(e.at, 0, 8.64e15, 0), prev: e.prev ? cleanCard(e.prev) : null }; if (e.g >= 1 && e.g <= 4) o.g = e.g | 0; if (e.m > 0) o.m = num(e.m, 0, 600, 0); if (e.e > 0) o.e = num(e.e, 0, 600, 0); if (e.ok !== undefined) o.ok = num(e.ok, 0, 1000, 0); if (e.n) o.n = num(e.n, 0, 1000, 0); return o; }) };
       if (doc.goal) out.goal = { n: num(doc.goal.n, 0, 500, 0), m: num(doc.goal.m, 0, 2000, 0) };
-      if (doc.off) out.off = 1; if (typeof doc.min === 'number') out.min = num(doc.min, 0, 960, 60); if (doc.extra > 0) out.extra = num(doc.extra, 0, 960, 0);
+      if (doc.off) out.off = 1; if (doc.stop) out.stop = 1; if (Array.isArray(doc.not)) { const v = doc.not.filter(x => typeof x === 'string' && /^[pt]~[a-z0-9-]{1,120}$/.test(x)).slice(0, 60); if (v.length) out.not = v; } if (typeof doc.min === 'number') out.min = num(doc.min, 0, 960, 60); if (doc.extra > 0) out.extra = num(doc.extra, 0, 960, 0);
       if (Array.isArray(doc.gone)) out.gone = doc.gone.filter(x => typeof x === 'number').slice(-200);
     } else return null;
     out.u = u; return out;
@@ -67,14 +69,16 @@
       const log = [...seen.values()].sort((x, y) => x.d < y.d ? -1 : x.d > y.d ? 1 : 0).slice(-40);
       return Object.assign({}, neu, { log, reps: Math.max(neu.reps, old.reps, log.length), first: old.first < neu.first ? old.first : neu.first });
     }
+    if (key === 'n~talk') try { const text = JSON.stringify(Object.assign(JSON.parse(old.text), JSON.parse(neu.text))); return text === neu.text ? neu : Object.assign({}, neu, { text }); } catch (e) { return neu; }   // the answers to the questions, see coach.js
+    if (kind === 'c' && old.done && !(neu.ok >= old.ok)) return Object.assign({}, neu, { done: old.done, ok: old.ok });
     return neu;
   };
 
   /* ---------- the state the rest of the app reads ---------- */
-  const BOX = { p: 'p', t: 't', d: 'd', n: 'n' };
+  const BOX = { p: 'p', t: 't', d: 'd', n: 'n', c: 'c' };
   S.doc = key => docs[key] && !docs[key].x ? docs[key] : null;
   const build = () => {
-    const st = { cfg: S.doc('cfg'), p: {}, t: {}, d: {}, n: {} };
+    const st = { cfg: S.doc('cfg'), p: {}, t: {}, d: {}, n: {}, c: {} };
     for (const k in docs) if (k !== 'cfg' && !docs[k].x) st[BOX[k[0]]][k.slice(2)] = docs[k];
     S.state = st; S.rev++;
   };
@@ -91,19 +95,19 @@
   const soon = () => { if (!timer) timer = setTimeout(saveLocal, 120); };
   S.flush = () => { if (timer) saveLocal(); };
 
-  /** Save several documents as one step. `null` removes one. */
-  S.put = changes => {
+  /** Save several documents as one step. `null` removes one. `why` is what the listeners hear, 'put' unless said otherwise. */
+  S.put = (changes, why) => {
     const now = Date.now();
     for (const k in changes) {
       const u = Math.max(now, ((docs[k] && docs[k].u) || 0) + 1), doc = changes[k] === null ? { x: 1, u } : JSON.parse(JSON.stringify(Object.assign({}, changes[k], { u })));
       docs[k] = doc; dirty.add(k);
     }
-    build(); soon(); tell('put'); push();
+    build(); soon(); tell(why || 'put'); push();
   };
 
   /* ---------- the private store of the artifact ---------- */
-  // Three lists instead of one, so that each stays small enough to be read whole, even after years of daily use.
-  const LISTS = { main: '', days: '/lists/days', notes: '/lists/notes' }, listOf = key => key.startsWith('d~') ? 'days' : key.startsWith('n~') ? 'notes' : 'main';
+  // Four lists instead of one, so that each stays small enough to be read whole, even after years of daily use.
+  const LISTS = { main: '', days: '/lists/days', notes: '/lists/notes', code: '/lists/code' }, listOf = key => ({ d: 'days', n: 'notes', c: key[1] === '~' ? 'code' : 'main' })[key[0]] || 'main';
   let lists = null; const settled = () => !!lists && Object.values(lists).every(l => l.settled);   // settled: the store has answered, so writing is safe
   const LOST = ['invalid_argument', 'quota_exceeded', 'revoked', 'not_granted', 'capability_disabled', 'capability_removed', 'transform_error'];   // trying again cannot help; every other code is a passing trouble
   const busy = new Set(); let retry = 0, wait = 0, stopped = false;

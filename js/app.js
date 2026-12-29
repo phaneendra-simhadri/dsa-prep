@@ -3,7 +3,7 @@
   'use strict';
   const E = DR.engine, S = DR.store, U = DR.ui, C = DR.city, { html, raw, icon } = U;
   const A = DR.app = { ui: {}, views: {}, acts: {}, inputs: {}, forms: {}, day: E.today(), route: { name: 'today', arg: '' }, ready: false };
-  const fresh = () => ({ open: null, hints: {}, minutes: {}, quiz: {}, recall: {}, month: null, pick: null, find: {}, setup: null, rounds: {}, code: {}, more: {}, chat: {}, notes: {} });
+  const fresh = () => ({ open: null, hints: {}, minutes: {}, quiz: {}, recall: {}, month: null, pick: null, find: {}, setup: null, rounds: {}, code: {}, more: {}, chat: {}, notes: {}, bench: {}, codes: {} });
   A.ui = fresh();
   Object.defineProperties(A, { state: { get: () => S.state }, cfg: { get: () => S.state.cfg || (A.ui.setup && A.ui.setup.cfg) || E.defaults() } });
 
@@ -15,6 +15,7 @@
   A.ahead = until => { const need = Math.max(35, until ? until - E.num(A.day) : 0), step = Math.ceil(need / 92) * 92; return A.memo('ahead' + step, () => E.forecast(A.state, A.cfg, A.day, { minDays: step })); };
   A.stats = () => A.memo('stats', () => E.topicStats(A.state, A.cfg, A.day));
   A.ready4 = () => A.memo('readiness', () => E.readiness(A.state, A.cfg, A.day));
+  A.news = () => A.memo('news', () => E.news(A.state, A.cfg, A.day));
   A.fit = () => A.memo('fit', () => E.fit(A.state, A.cfg, A.day));
   A.streak = () => A.memo('streak', () => E.streak(A.state, A.day));
   A.path = () => A.memo('path', () => E.path(A.cfg));
@@ -40,7 +41,7 @@
     if (e.kind !== 'drill' && e.kind !== 'mock' && !rest.some(x => E.key(x) === E.key(e))) put[E.key(e)] = e.prev || null; S.put(put);
   };
   A.setCfg = change => S.put({ cfg: Object.assign({}, A.cfg, change) });
-  A.setDay = (day, change) => { const rec = Object.assign({ entries: [] }, A.state.d[day], change); for (const k in change) if (change[k] === null) delete rec[k]; S.put({ ['d~' + day]: rec }); };
+  A.setDay = (day, change) => { const rec = Object.assign({ entries: [] }, A.state.d[day], change); for (const k in change) if (change[k] === null) delete rec[k]; S.put({ ['d~' + day]: rec }); if (day !== A.day || !rec.goal || 'stop' in change) return; const n = A.plan().items.length; if (n < rec.goal.n) S.put({ ['d~' + day]: Object.assign({}, rec, { goal: { n, m: A.plan().minutes } }) }); };   // a day that was made shorter is finished sooner
   /** Marks something as known without counting it as today's work. */
   A.known = (kind, id) => { const key = E.key({ kind, id }), prev = S.doc(key); S.put({ [key]: Object.assign(E.rate(null, 4, A.day, A.cfg), {}) }); return () => S.put({ [key]: prev }); };
 
@@ -59,7 +60,7 @@
   setInterval(() => { if (A.timer.from) for (const el of document.querySelectorAll('[data-clock]')) { const t = A.mmss(A.elapsed(el.dataset.clock)); if (el.textContent !== t) el.textContent = t; } if (A.onSecond) A.onSecond(); const d = E.today(); if (d !== A.day) { A.day = d; A.render(); } }, 1000);
 
   /* ---------- pages ---------- */
-  const NAV = [['today', 'Today'], ['calendar', 'Calendar'], ['path', 'Path'], ['practice', 'Practice'], ['problems', 'Problems'], ['progress', 'Progress'], ['reference', 'Reference'], ['plan', 'Plan']];
+  const NAV = [['today', 'Today'], ['calendar', 'Calendar'], ['path', 'Path'], ['practice', 'Practice'], ['ready', 'Interview'], ['problems', 'Problems'], ['progress', 'Progress'], ['reference', 'Reference'], ['plan', 'Plan']];   // the first four are the tabs on phones
   const SYNC = { local: 'Saved in this browser', memory: 'This browser does not allow saving', loading: 'Loading your progress', saving: 'Saving', synced: 'Saved to your account', retrying: 'Offline. Will save later', full: 'Your online storage is full', blocked: 'Saved in this browser only' };
   A.logo = () => html`<svg viewBox="0 0 34 30" width="34" height="30" aria-hidden="true"><path d="M2 28V15h7v13zM11 28V6h8v22zM21 28V11h11v17z" fill="#24367f"/><path d="M4 18h3v3H4zM13 9h4v3h-4zM24 14h2.500v3H24zM27.500 19h2.500v3h-2.500zM13 20h4v3h-4z" fill="#f7e463"/><path d="M13 14.500h4v3h-4zM24 19h2.500v3H24zM27.500 14h2.500v3h-2.500z" fill="#4fc1c6"/></svg><span>Skyline</span>`;
   A.parse = hash => { let h = (hash || '').replace(/^#/, ''); try { h = decodeURIComponent(h); } catch (e) { h = ''; } if (h.startsWith('t-') && E.lesson(h.slice(2))) return { name: 'topic', arg: h.slice(2) }; if (h.startsWith('p-') && E.problem(h.slice(2))) return { name: 'problem', arg: h.slice(2) }; return Object.hasOwn(A.views, h) && h !== 'topic' && h !== 'problem' && h !== 'setup' ? { name: h, arg: '' } : { name: 'today', arg: '' }; };
@@ -79,7 +80,7 @@
     document.body.classList.toggle('first', !A.state.cfg); if (moved && last !== null && again !== 'width') root.querySelector('main') && root.querySelector('main').replaceChildren(); U.morph(root, A.state.cfg ? shell(body) : html`<main id="page" class="v-setup" tabindex="-1">${body}</main>`);
     if (again !== 'width' && Math.abs(document.getElementById('page').clientWidth - A.width) > 2) return A.render('width');   // the layout changed, draw for the new width
     for (const el of root.querySelectorAll('[data-run]')) if (DR.scenes[el.dataset.run]) DR.mountRun(el, el.dataset.run, A.runLeft(el.dataset.run));
-    for (const el of root.querySelectorAll('[data-chat]')) DR.mountChat(el, el.dataset.chat);
+    for (const el of root.querySelectorAll('[data-chat]')) DR.mountChat(el, el.dataset.chat); A.benches(root);
     const name = v.title ? typeof v.title === 'function' ? v.title(A.route.arg) : v.title : ''; document.title = name && name !== 'Today' ? name + ' · Skyline' : 'Skyline DSA prep';
     if (moved) { const first = last === null, link = A.arrive(); last = key; if (!first) (link || document.getElementById('page')).focus({ preventScroll: true }); }
     if (v.after) v.after(root, moved); A.flash = null;
@@ -133,7 +134,7 @@
   const bigIcon = () => new Promise((good, bad) => { const img = new Image(); img.onload = () => { const c = document.createElement('canvas'); c.width = c.height = 256; c.getContext('2d').drawImage(img, 0, 0, 256, 256); good(c.toDataURL('image/png')); }; img.onerror = bad; img.src = document.querySelector('link[rel=icon]').href; });
   A.start = kept => {
     const claude = window.claude; if (kept && kept.ui) A.ui = Object.assign(fresh(), kept.ui); if (kept && kept.hash && !location.hash) history.replaceState(null, '', kept.hash);
-    A.trail.start(kept && kept.trail); A.route = A.parse(location.hash); S.onChange(why => { A.render(); void why; });
+    A.trail.start(kept && kept.trail); A.route = A.parse(location.hash); S.onChange(why => { if (why !== 'draft') A.render(); });
     S.start({ claude: claude && claude.use ? claude : null, ready: () => { A.ready = true; document.body.classList.remove('loading'); A.render(); }, slow: () => U.morph(document.querySelector('.wait-text'), html`<p>Your saved progress is taking a while to load.</p><button type="button" class="btn" data-do="offline">Open Skyline anyway</button><p class="mute">Anything you do now is added to it as soon as the connection is back.</p>`) });
     if (claude && claude.use) for (const n of ['sample', 'downloads', 'desktop']) claude.use(n).then(x => {
       A.cap[n] = x || null; if (!x) return; A.render(); if (n !== 'desktop') return;

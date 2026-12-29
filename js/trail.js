@@ -77,14 +77,14 @@
   window.addEventListener('pagehide', () => { note(); save(); });
 
   /* ---------- pages opened lately, and how far a lesson was read ---------- */
-  const RECENT = 'skyline.recent', PLACE = 'skyline.place', PART = { run: 'the dry run', when: 'the steps', code: 'the code', check: 'the quick check', solve: 'the problems' };
+  const RECENT = 'skyline.recent', PLACE = 'skyline.place', PART = { idea: 'the idea', run: 'the dry run', when: 'the steps', code: 'the code', write: 'writing it yourself', check: 'the quick check', solve: 'the problems' };
   A.recent = () => { const v = read('localStorage', RECENT); return Array.isArray(v) ? v.filter(h => typeof h === 'string' && deep(h) && tidy(h) === h) : []; };
   const remember = h => { if (deep(h)) write('localStorage', RECENT, [h].concat(A.recent().filter(x => x !== h)).slice(0, 12)); };
   let places = null; const readTo = () => places = places || Object.assign({}, read('localStorage', PLACE));
   /** The part at which an unfinished lesson was left, if it was past the beginning. */
   A.place = id => { const c = A.state.t[id], k = readTo()[id]; return !(c && c.S) && Object.hasOwn(PART, k || '') ? { k, t: PART[k] } : null; };
-  const setPlace = (id, k) => { if (readTo()[id] === k) return; if (Object.hasOwn(PART, k)) places[id] = k; else delete places[id]; write('localStorage', PLACE, places); };
-  A.forget = () => { places = {}; for (const k of [RECENT, PLACE]) try { localStorage.removeItem(k); } catch (e) { /* no storage */ } };
+  const setPlace = A.setPlace = (id, k) => { if (readTo()[id] === k) return; if (Object.hasOwn(PART, k)) places[id] = k; else delete places[id]; write('localStorage', PLACE, places); };
+  A.forget = () => { places = {}; delete A.ui.plans; for (const k of [RECENT, PLACE, 'skyline.plans']) try { localStorage.removeItem(k); } catch (e) { /* no storage */ } };
 
   /* ---------- the parts of a long page ---------- */
   const root = document.documentElement; let part = null, stay = 0, lastY = 0, waiting = false;
@@ -96,7 +96,7 @@
     if (scrollY > 0 && scrollY + innerHeight >= root.scrollHeight - 3) at = pills[pills.length - 1];
     for (const b of pills) { b.classList.toggle('on', b === at); if (b === at) b.setAttribute('aria-current', 'location'); else b.removeAttribute('aria-current'); }
     const key = at && A.route.arg + '/' + at.dataset.to; if (key === part) return; part = key; clearTimeout(stay);
-    if (at) { const box = at.parentNode; box.scrollTo({ left: at.offsetLeft - (box.clientWidth - at.offsetWidth) / 2, behavior: U.reduced() ? 'auto' : 'smooth' }); if (A.route.name === 'topic' && at.dataset.to !== 'ask') { const id = A.route.arg, k = at.dataset.to; stay = setTimeout(() => setPlace(id, k), 3500); } }
+    if (at) { const box = at.parentNode; box.scrollTo({ left: at.offsetLeft - (box.clientWidth - at.offsetWidth) / 2, behavior: U.reduced() ? 'auto' : 'smooth' }); if (A.route.name === 'topic' && at.dataset.to !== 'ask') { const id = A.route.arg, k = at.dataset.to === 'idea' ? '' : at.dataset.to; stay = setTimeout(() => setPlace(id, k), 3500); } }
   };
   /* On phones the bar at the top makes room while reading on, and comes back as soon as the page is moved the other way. */
   const scrolled = () => { waiting = false; const y = scrollY, by = y - lastY; if (Math.abs(by) > 8 || y < 90) { root.classList.toggle('down', y > 130 && by > 0); lastY = y; } A.spy(); };
@@ -129,7 +129,7 @@
   };
   A.turns = () => { const t = A.turn(), side = (x, dir) => x ? html`<a class="turn-${dir}" rel="${dir}" href="${x.h}">${dir === 'prev' ? icon('prev') : ''}<span><small>${x.k}</small><b>${x.t}</b></span>${dir === 'next' ? icon('next') : ''}</a>` : html`<span></span>`; return html`<nav class="turn" aria-label="Before and after this page">${side(t.prev, 'prev')}${side(t.next, 'next')}</nav>`; };
   /** What to do next, shown right where the answer was given. */
-  A.onward = key => { const x = A.nextUp(key); return x ? html`<div class="onward"><a class="btn" href="${A.href(x)}">Next: ${A.name(x)}</a><span class="mute">${A.KIND[x.kind]}, ${U.time(x.m)}</span></div>` : html`<div class="onward"><a class="btn" href="#today">Back to Today</a><span class="mute">Everything for today is done.</span></div>`; };
+  A.onward = key => { const x = A.nextUp(key), s = A.sessionOn(key); return s ? s : x ? html`<div class="onward"><a class="btn" href="${A.href(x)}">Next: ${A.name(x)}</a><span class="mute">${A.KIND[x.kind]}, ${U.time(x.m)}</span></div>` : html`<div class="onward"><a class="btn" href="#today">Back to Today</a><span class="mute">Everything for today is done.</span></div>`; };
 
   /* ---------- the problem that is open on LeetCode ---------- */
   const LONG = 3 * 36e5;                                                // a stopwatch that ran for hours was forgotten
@@ -152,7 +152,7 @@
 
   /* ---------- keys ---------- */
   A.acts.keys = () => {
-    const host = document.getElementById('overlay'), list = [[A.mac ? ['⌘ K', '/'] : ['Ctrl K', '/'], 'Search topics, problems and pages'], [A.mac ? ['⌘ [', '⌘ ]'] : ['Alt ←', 'Alt →'], 'Back and forward'], [['N', 'P'], 'Next and previous lesson or problem'], [['T'], 'Today'], [['O'], 'Open the problem on LeetCode'], [['←', '→'], 'One step in a dry run, after a click into it'], [['1', '2', '3', '4'], 'Answer in “Which pattern?”'], [['?'], 'This list']];
+    const host = document.getElementById('overlay'), list = [[A.mac ? ['⌘ K', '/'] : ['Ctrl K', '/'], 'Search topics, problems and pages'], [A.mac ? ['⌘ [', '⌘ ]'] : ['Alt ←', 'Alt →'], 'Back and forward'], [['N', 'P'], 'Next and previous lesson or problem'], ...(A.desk() ? [[['←', '→'], 'Back and on in the steps of a lesson']] : []), [['T'], 'Today'], [['O'], 'Open the problem on LeetCode'], ...(A.desk() ? [[A.mac ? ["⌘ '", '⌘ Enter'] : ["Ctrl '", 'Ctrl Enter'], 'Run and check your code'], [['Alt ↑', 'Alt ↓'], 'Move a line of code'], [[A.mac ? '⌘ /' : 'Ctrl /'], 'Turn lines into comments and back']] : []), [['←', '→'], 'One step in a dry run, after a click into it'], [['1', '2', '3', '4'], A.desk() ? 'Answer in “Which pattern?” and “Questions out loud”' : 'Answer in “Which pattern?”'], [['?'], 'This list']];
     A.shut(); U.morph(host, html`<dialog class="palette keys" aria-labelledby="keys-h"><div class="pal-top"><h2 id="keys-h">Keys</h2><button type="button" class="tool" aria-label="Close" data-close>${icon('x', 18)}</button></div><dl>${list.map(([k, t]) => html`<div><dt>${k.map(x => html`<kbd>${x}</kbd>`)}</dt><dd>${t}</dd></div>`)}</dl></dialog>`);
     const box = host.firstElementChild; box.addEventListener('cancel', e => { e.preventDefault(); A.shut(); }); box.addEventListener('click', e => { if (e.target === box || e.target.closest('[data-close]')) A.shut(); }); box.showModal();
   };
@@ -161,7 +161,7 @@
     if (e.altKey) { if (!A.mac && !e.shiftKey && /^Arrow(Left|Right)$/.test(e.key)) { e.preventDefault(); A.acts[e.key === 'ArrowLeft' ? 'back' : 'forward'](); } return; }
     const press = sel => { const x = document.querySelector(sel); if (x) { e.preventDefault(); x.click(); } }, k = e.key.toLowerCase(), run = el.closest && el.closest('[data-run]');
     if (e.key === '?') { e.preventDefault(); A.acts.keys(); } else if (k === 'n' && !run) press('#page a[rel=next]'); else if (k === 'p' && !run) press('#page a[rel=prev]'); else if (k === 'o') press('#page .work a[data-do=leetcode]');
-    else if (k === 't') press('.rail .nav[href="#today"]'); else if (/^[1-4]$/.test(k) && A.route.name === 'patterns') press(`.drill .q-opts .opt:nth-child(${k}):not(:disabled)`);
+    else if (k === 't') press('.rail .nav[href="#today"]'); else if (e.key === 'ArrowRight' && !run && !el.closest('.code')) press('.step-go .btn:not(.quiet)'); else if (e.key === 'ArrowLeft' && !run && !el.closest('.code')) press('.step-go [data-do=step-back]'); else if (/^[1-4]$/.test(k) && A.route.name === 'patterns') press(`.drill .q-opts .opt:nth-child(${k}):not(:disabled)`); else if (/^[1-3]$/.test(k) && A.route.name === 'questions') press(`.drill .grades .btn:nth-child(${k})`);
   });
 
   /** Where on the way back a page is, or -1. Another main page in between ends the search. */

@@ -56,7 +56,9 @@ test('backlog after a break is capped while there is new material, and nothing i
   const s = blank(), cfg = { ...E.defaults(), goal: 2 };
   for (const p of E.path(cfg).slice(0, 4).flatMap(u => u.items)) s.p[p.s] = E.rate(null, 3, '2026-11-01', cfg);
   const due = Object.keys(s.p).length, r = E.simulate(s, cfg, day0), first = r.days[0];
-  assert.ok(first.items.some(x => x.kind === 'learn' || x.kind === 'solve')); assert.ok(first.items.filter(x => x.kind === 'revise').reduce((a, x) => a + x.m, 0) <= 40);
+  const revise = d => d.items.filter(x => x.kind === 'revise').reduce((a, x) => a + x.m, 0), old = E.simulate(s, { ...cfg, auto: false }, day0).days[0];
+  assert.ok(old.items.some(x => x.kind === 'learn' || x.kind === 'solve')); assert.ok(revise(old) <= 40);
+  assert.ok(revise(first) > revise(old) && revise(first) <= first.budget, 'a pile gets more of the day'); assert.ok(r.days.slice(0, 12).some(d => d.items.some(x => x.kind === 'learn' || x.kind === 'solve')), 'and new things go on soon');
   const seen = new Set(r.days.slice(0, 14).flatMap(d => d.items.filter(x => x.kind === 'revise').map(x => x.id))); assert.equal([...Object.keys(s.p)].filter(k => seen.has(k)).length, due);
 });
 /* what the app does when something is finished */
@@ -120,6 +122,73 @@ test('calendar file', () => {
   assert.ok(ics.includes('DTSTART:20261224T233000') && ics.includes('DTEND:20261225T00') && !ics.includes('undefined')); const plain = ics.replace(/\r\n /g, ''); assert.ok(plain.includes('https://leetcode.com/problems/')); const marks = k => plain.split('\r\n').filter(l => l.startsWith(k)).map(l => l.split(':')[1]).sort().join(); assert.equal(marks('BEGIN:'), marks('END:'));
 });
 test('planted bugs point at real code', () => { for (const [l, c, line, col, a] of globalThis.DR.bugs) assert.equal(E.lesson(l).code[c].py.split('\n')[line].slice(col, col + a.length), a); });
+/* ---------- the plan adjusts itself ---------- */
+const auto = { ...E.defaults(), goal: 2, begun: day0, minutes: Array(7).fill(60) };
+const work = (s, cfg, day, some = 99, g = 3) => { for (const x of E.todayPlan(s, cfg, day).items.filter(x => !x.entry).slice(0, some)) s = log(s, cfg, day, x, g, x.m); return s; };
+test('a day gets shorter after several bad days and grows again with every finished one', () => {
+  let s = blank(), k = 0; const now = () => E.add(day0, k), f = () => E.tempo(s, auto, now()), size = () => E.todayPlan(s, auto, now()).budget;
+  assert.equal(f(), 1); for (; k < 5; k++) s = work(s, auto, now()); assert.equal(f(), 1);
+  k++; assert.equal(f(), 0.9); assert.equal(size(), 60, 'one missed day changes nothing');
+  k++; assert.ok(f() < 0.62); assert.equal(size(), 35); k += 6; assert.equal(f(), 0.35); assert.equal(size(), 20, 'never less than a third');
+  const sizes = []; for (let i = 0; i < 6; i++, k++) { sizes.push(size()); const F = E.forecast(s, auto, now()).days[0]; s = work(s, auto, now()); assert.deepEqual(E.todayPlan(s, auto, E.add(now(), 1)).items.map(E.key).sort(), F.items.map(E.key).sort(), 'tomorrow is as announced'); }
+  assert.deepEqual(sizes, [20, 30, 40, 50, 60, 60]); assert.equal(E.tempo(s, { ...auto, auto: false }, now()), 1);
+});
+test('somebody who always does half gets a plan that fits', () => {
+  let s = blank(), full = 0; for (let k = 0; k < 40; k++) { const d = E.add(day0, k); let min = 0; for (const x of E.todayPlan(s, auto, d).items) { if (min + x.m > 36) break; min += x.m; s = log(s, auto, d, x, 3, x.m); } if (k >= 10 && E.dayShare(s, d) >= 1) full++; }
+  const f = E.tempo(s, auto, E.add(day0, 40)); assert.ok(f > 0.4 && f < 0.85, String(f)); assert.ok(full >= 8, `finished days: ${full} of 30`);
+});
+test('days off and times chosen by hand do not count as missed, and a chosen time is taken as it is', () => {
+  let s = blank(); for (let k = 0; k < 4; k++) s = work(s, auto, E.add(day0, k)); for (let k = 4; k < 12; k++) s.d[E.add(day0, k)] = k % 2 ? { entries: [], off: 1 } : { entries: [], min: 15 };
+  const d = E.add(day0, 12); assert.equal(E.tempo(s, auto, d), 1); const t = work(blank(), auto, day0); t.d[E.add(day0, 9)] = { entries: [], min: 60 }; assert.ok(E.tempo(t, auto, E.add(day0, 9)) < 0.5); assert.equal(E.todayPlan(t, auto, E.add(day0, 9)).budget, 60);
+  t.d[E.add(day0, 9)] = { entries: [], min: 20 }; const p = E.todayPlan(t, auto, E.add(day0, 9)); assert.ok(p.budget === 20 && p.items.length >= 1 && p.minutes <= 30);
+});
+test('stopping early keeps what was done and moves the rest on', () => {
+  const cfg = { ...auto, minutes: Array(7).fill(120) }; let s = work(blank(), cfg, day0, 2); const all = E.todayPlan(s, cfg, day0).items; assert.ok(all.length > 3);
+  s = { ...s, d: { ...s.d, [day0]: { ...s.d[day0], stop: 1 } } }; const p = E.todayPlan(s, cfg, day0); assert.equal(p.items.length, 2); assert.equal(p.done, 2); assert.equal(p.moved.length, all.length - 2); assert.ok(p.stopped);
+  const next = E.forecast(s, cfg, day0).days[0].items.map(E.key); assert.ok(p.moved.some(x => next.includes(E.key(x)))); assert.ok(E.dayShare(s, day0) < 1);
+});
+test('"not today" moves one task to the next day and nothing gets lost', () => {
+  let s = blank(); const cfg = { ...auto, minutes: Array(7).fill(90) }; for (let k = 0; k < 6; k++) s = work(s, cfg, E.add(day0, k)); const d = E.add(day0, 6), was = E.todayPlan(s, cfg, d).items;
+  for (const x of was) {
+    const t = { ...s, d: { ...s.d, [d]: { entries: [], not: [E.key(x)] } } }, p = E.todayPlan(t, cfg, d), f = E.forecast(t, cfg, d); assert.ok(!p.items.some(y => E.key(y) === E.key(x)), 'still there'); assert.ok(p.items.length);
+    assert.ok(f.days.slice(0, 3).some(y => y.items.some(z => E.key(z) === E.key(x))), E.key(x) + ' is lost'); const seen = new Set(f.days.flatMap(y => y.items).filter(y => y.kind === 'solve').map(y => y.id)); for (const y of p.items) if (y.kind === 'solve') seen.add(y.id);
+    assert.equal(seen.size, E.queue(t, cfg).filter(q => q.kind === 'solve').length, 'problems of the path');
+  }
+});
+test('stuck in a topic: the lesson comes back first and harder problems wait', () => {
+  const cfg = { ...auto, minutes: Array(7).fill(90) }; let s = blank(), k = 0; while (!E.todayPlan(s, cfg, E.add(day0, k)).items.some(x => x.kind === 'solve' && E.problem(x.id).k === 'two-pointers')) { s = work(s, cfg, E.add(day0, k)); k++; }
+  let d = E.add(day0, k); while (!Object.keys(E.stuck(s, cfg, E.add(d, 1))).length) { d = E.add(day0, k++); for (const x of E.todayPlan(s, cfg, d).items) s = log(s, cfg, d, x, x.kind !== 'learn' && x.kind !== 'recall' && E.problem(x.id).k === 'two-pointers' ? 1 : 3, x.m); }
+  const next = E.add(d, 1), p = E.todayPlan(s, cfg, next); assert.deepEqual(Object.keys(p.stuck), ['two-pointers']); assert.ok(p.items.some(x => x.kind === 'recall' && x.id === 'two-pointers'), 'the lesson'); assert.ok(!p.items.some(x => x.kind === 'solve' && E.problem(x.id).k === 'two-pointers' && E.problem(x.id).d > 1));
+  s = work(s, cfg, next); assert.ok(!E.todayPlan(s, cfg, E.add(next, 1)).items.some(x => x.kind === 'recall' && x.id === 'two-pointers'), 'not every day'); let i = 1; for (; i < 6 && Object.keys(E.stuck(s, cfg, E.add(next, i))).length; i++) s = work(s, cfg, E.add(next, i)); assert.ok(i < 5, 'it ends when they are solved');
+});
+test('the note says what was missed and what it means', () => {
+  let s = blank(); for (let k = 0; k < 6; k++) s = work(s, auto, E.add(day0, k)); assert.deepEqual([E.news(s, auto, E.add(day0, 6)).missed, E.news(s, auto, E.add(day0, 6)).open.length], [0, 0]);
+  const plan = E.todayPlan(s, auto, E.add(day0, 6)).items, t = work(s, auto, E.add(day0, 6), 1), a = E.news(t, auto, E.add(day0, 7)); assert.deepEqual([a.missed, a.last], [0, E.add(day0, 6)]); assert.deepEqual(a.open.map(E.key), plan.slice(1).map(E.key));
+  const b = E.news(t, auto, E.add(day0, 11)); assert.equal(b.missed, 4); assert.ok(b.now > b.was, `${b.now} ${b.was}`); assert.deepEqual(E.news(work(t, auto, E.add(day0, 11), 1), auto, E.add(day0, 11)), b, 'work of today does not change it');
+  assert.deepEqual([E.news(blank(), auto, E.add(day0, 3)).missed, E.news(blank(), auto, E.add(day0, 3)).none], [3, true]); assert.equal(E.news(blank(), auto, day0).missed, 0);
+  const many = blank(); for (const p of E.path(auto).slice(0, 5).flatMap(u => u.items)) many.p[p.s] = E.rate(null, 3, '2026-11-01', auto); const c = E.news(many, auto, day0); assert.equal(c.pile, null); many.d['2026-11-01'] = { entries: [{ id: 'two-sum', kind: 'solve', g: 3, e: 20, prev: null, at: 1 }] }; assert.ok(E.news(many, { ...auto, begun: '2026-11-01' }, day0).pile.n >= 30);
+});
+test('days before the first task do not make the plan lighter', () => {
+  const day = E.add(day0, 6), cfg = { ...auto, begun: day0 }; assert.equal(E.tempo(blank(), cfg, day), 1); const n = E.news(blank(), cfg, day); assert.deepEqual([n.missed, n.none], [6, true]);
+  const first = work(blank(), cfg, day); assert.equal(E.tempo(first, cfg, E.add(day, 1)), 1); assert.ok(E.tempo(first, cfg, E.add(day, 6)) < 0.8, 'days missed afterwards do count');
+  assert.deepEqual(E.todayPlan(blank(), cfg, day).items.map(E.key), E.todayPlan(blank(), { ...cfg, begun: day }, day).items.map(E.key), 'the first day is like on the first day');
+});
+test('a date that is too close: the essential problems come first', () => {
+  const cfg = { ...auto, target: E.add(day0, 70) }, f = E.fit(blank(), cfg, day0); assert.ok(!f.ok && f.trim); const r = E.simulate(blank(), cfg, day0, { trim: true }), v = r.days.flatMap(d => d.items).filter(x => x.kind === 'solve'), i = v.findIndex(x => !E.problem(x.id).e); assert.ok(i < 0 || v.slice(i).every(x => !E.problem(x.id).e));
+  assert.ok(f.core < f.left); assert.ok(E.todayPlan(blank(), cfg, day0).items.filter(x => x.kind === 'solve').every(x => E.problem(x.id).e)); assert.equal(E.trim(blank(), { ...cfg, target: E.add(day0, 900) }, day0, 1), false);
+});
+test('practice session: weak things first, mixed topics, harder after success and easier after failure', () => {
+  const cfg = { ...auto, goal: 2 }, day = E.add(day0, 40), learn = (s, ...t) => { for (const k of t) s.t[k] = E.rate(null, 3, E.add(day, -20), cfg); return s; }, solve = (s, id, g, ago) => { s.p[id] = E.rate(s.p[id] || null, g, E.add(day, -ago), cfg); return s; };
+  const a = E.nextDrill(blank(), cfg, day, {}); assert.equal(a.kind, 'solve'); assert.equal(E.problem(a.s).d, 1); assert.ok(E.path(cfg).slice(0, 3).some(u => u.topic === E.problem(a.s).k));
+  const s = learn(blank(), 'arrays', 'hashing', 'two-pointers', 'sliding-window', 'binary-search', 'stacks-queues'); solve(s, 'move-zeroes', 1, 4); solve(s, 'two-sum', 4, 3); solve(s, 'contains-duplicate', 3, 60);
+  const w = E.nextDrill(s, cfg, day, {}); assert.deepEqual([w.s, w.why, w.day], ['move-zeroes', 'weak', E.add(day, -4)]); const v = []; for (let i = 0; i < 8; i++) { const x = E.nextDrill(s, cfg, day, { done: v }); assert.ok(x && !v.some(y => y.s === x.s), 'comes twice'); assert.ok(!v.length || E.problem(x.s).k !== E.problem(v.at(-1).s).k, 'same topic twice in a row'); v.push({ s: x.s, kind: x.kind, g: 3, why: x.why }); }
+  assert.ok(v.some(x => x.s === 'contains-duplicate' && x.why === 'fading')); assert.ok(!v.some(x => x.s === 'two-sum'), 'still fresh'); assert.ok(v.filter(x => x.kind === 'solve').length > 3);
+  const run = g => { const d = []; for (let i = 0; i < 6; i++) { const x = E.nextDrill(s, cfg, day, { done: d }); d.push({ s: x.s, kind: x.kind, g, why: x.why }); } return d; }, mean = d => { const n = d.filter(x => x.kind === 'solve'); return n.reduce((a, x) => a + E.hard(E.problem(x.s)), 0) / n.length; }; const up = run(4), down = run(1); assert.ok(mean(up) > mean(down) + 0.25, mean(up) + ' ' + mean(down));
+  for (const d of [v, up]) for (let i = 2; i < d.length; i++) assert.ok(!(d[i].kind === 'revise' && d[i - 1].kind === 'revise' && d[i - 2].kind === 'revise'), 'three old ones in a row');
+  assert.ok(up.some(x => x.why === 'harder')); assert.ok(down.some(x => x.why === 'easier')); down.forEach((x, i) => { if (x.why === 'easier') { const b = E.problem(down[i - 1].s); assert.equal(E.problem(x.s).k, b.k); assert.ok(E.hard(E.problem(x.s)) < E.hard(b)); } });
+  assert.ok(E.nextDrill(s, cfg, day, { left: 10 }).m <= 15); assert.equal(E.nextDrill(s, cfg, day, { left: 0 }), null); const x = E.nextDrill(s, cfg, day, { not: ['move-zeroes'] }); assert.notEqual(x.s, 'move-zeroes'); s.p['move-zeroes'].skip = 1; assert.notEqual(E.nextDrill(s, cfg, day, {}).s, 'move-zeroes');
+  assert.equal(E.strength(blank(), 'arrays'), 0.5); assert.ok(E.strength(s, 'arrays') < 0.5 && E.strength(s, 'hashing') > 0.5);
+});
 test('speed', () => { let ms = Infinity; for (let i = 0; i < 20; i++) { const t = performance.now(); E.forecast(blank(), { ...E.defaults(), goal: 4 }, day0); ms = Math.min(ms, performance.now() - t); }   /* the fastest of 20, so that a busy computer does not count */ console.log(`full level 4 forecast: ${ms.toFixed(1)} ms`); assert.ok(ms < 80); });
 const show = g => { const r = E.simulate(blank(), { ...E.defaults(), goal: g }, day0); return `level ${g}: ${r.total} items, done after ${r.finish - E.num(day0) + 1} days`; };
 console.log([1, 2, 3, 4].map(show).join('\n')); console.log(`${n} engine tests passed`);
