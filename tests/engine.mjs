@@ -55,6 +55,7 @@ test('simulation: every new item is planned once, within the time budget', () =>
 test('backlog after a break is capped while there is new material, and nothing is lost', () => {
   const s = blank(), cfg = { ...E.defaults(), goal: 2 };
   for (const p of E.path(cfg).slice(0, 4).flatMap(u => u.items)) s.p[p.s] = E.rate(null, 3, '2026-11-01', cfg);
+  s.d['2026-11-01'] = { entries: [{ id: 'two-sum', kind: 'solve', g: 3, e: 20, prev: null, at: 1 }] };
   const due = Object.keys(s.p).length, r = E.simulate(s, cfg, day0), first = r.days[0];
   const revise = d => d.items.filter(x => x.kind === 'revise').reduce((a, x) => a + x.m, 0), old = E.simulate(s, { ...cfg, auto: false }, day0).days[0];
   assert.ok(old.items.some(x => x.kind === 'learn' || x.kind === 'solve')); assert.ok(revise(old) <= 40);
@@ -160,6 +161,35 @@ test('stuck in a topic: the lesson comes back first and harder problems wait', (
   let d = E.add(day0, k); while (!Object.keys(E.stuck(s, cfg, E.add(d, 1))).length) { d = E.add(day0, k++); for (const x of E.todayPlan(s, cfg, d).items) s = log(s, cfg, d, x, x.kind !== 'learn' && x.kind !== 'recall' && E.problem(x.id).k === 'two-pointers' ? 1 : 3, x.m); }
   const next = E.add(d, 1), p = E.todayPlan(s, cfg, next); assert.deepEqual(Object.keys(p.stuck), ['two-pointers']); assert.ok(p.items.some(x => x.kind === 'recall' && x.id === 'two-pointers'), 'the lesson'); assert.ok(!p.items.some(x => x.kind === 'solve' && E.problem(x.id).k === 'two-pointers' && E.problem(x.id).d > 1));
   s = work(s, cfg, next); assert.ok(!E.todayPlan(s, cfg, E.add(next, 1)).items.some(x => x.kind === 'recall' && x.id === 'two-pointers'), 'not every day'); let i = 1; for (; i < 6 && Object.keys(E.stuck(s, cfg, E.add(next, i))).length; i++) s = work(s, cfg, E.add(next, i)); assert.ok(i < 5, 'it ends when they are solved');
+});
+/* a student who forgets as often as the memory model says, and for whom new problems do not always work out */
+const live = (cfg, seed, stop) => {
+  let s = blank(), day = day0, n = 0, none = 0, r = seed * 7919 + 13; const rnd = () => (r = (r * 48271) % 2147483647) / 2147483647; for (let i = 0; i < 20; i++) rnd();
+  while (E.queue(s, cfg).length && n < stop) {
+    const plan = E.todayPlan(s, cfg, day), entries = []; if (!plan.items.some(x => x.kind === 'solve' || x.kind === 'learn')) none++;
+    for (const x of plan.items) { const box = x.kind === 'learn' || x.kind === 'recall' ? 't' : 'p', prev = s[box][x.id] || null, g = x.kind === 'learn' ? 3 : rnd() > (x.kind === 'solve' ? [0, 0.9, 0.75, 0.65][E.problem(x.id).d] : E.recallOn(prev, day)) ? 1 : rnd() < 0.25 ? 2 : 3; s = { ...s, [box]: { ...s[box], [x.id]: E.rate(prev, g, day, cfg, x.m) } }; entries.push({ id: x.id, kind: x.kind, at: n * 100 + entries.length, prev, g, m: x.m, e: x.m }); }
+    s = { ...s, d: { ...s.d, [day]: { entries } } }; day = E.add(day, 1); n++;
+  }
+  return { n, none, s, day };
+};
+test('the finish date holds for somebody who forgets and fails, and every day brings something new', () => {
+  const cfg = { ...E.defaults(), goal: 1, begun: day0 }, said = E.simulate(blank(), cfg, day0).finish - E.num(day0) + 1;
+  for (const seed of [1, 2, 3, 4]) { const r = live(cfg, seed, 200); assert.ok(Math.abs(r.n - said) <= 8, `${r.n} days instead of ${said}`); assert.ok(r.none <= 2, `${r.none} days without anything new`); const v = Object.values(r.s.p).map(c => E.recallOn(c, r.day)); assert.ok(v.reduce((a, b) => a + b, 0) / v.length > 0.8, 'too much is forgotten'); }
+});
+test('with an hour a day no day gets much too long, not even with a hard problem', () => {
+  for (const goal of [1, 2, 3]) for (const m of [60, 90, 120]) { const r = E.simulate(blank(), { ...E.defaults(), goal, minutes: Array(7).fill(m), begun: day0 }, day0), worst = Math.max(...r.days.map(d => d.used - d.budget)); assert.ok(worst <= 15, `${worst} minutes too long`); assert.ok(r.days.every(d => d.items.some(x => x.kind === 'solve' || x.kind === 'learn')), 'a day without anything new'); }
+});
+test('what was solved well twice is only said, until it goes wrong', () => {
+  const card = (...g) => g.reduce((c, x, i) => E.rate(c, x, E.add(day0, i * 9), {}), null); assert.deepEqual([card(3), card(3, 3), card(1, 3), card(2, 3, 4), card(3, 3, 1), card(3, 3, 1, 3), card(3, 2)].map(E.sayOnly), [false, true, false, true, false, true, false]); assert.equal(E.sayOnly(null), false);
+  const s = blank(); s.p['two-sum'] = card(3, 3); s.p['3sum'] = card(3); const v = E.todayPlan(s, { ...auto, minutes: Array(7).fill(240) }, E.add(day0, 200)).items; assert.deepEqual(['two-sum', '3sum'].map(id => v.find(x => x.id === id).m), [4, 12]);
+});
+test('revisions only take over after a real break, and not for long', () => {
+  const day = k => E.add(day0, k), at = (...days) => { const s = blank(); for (const k of days) s.d[day(k)] = { entries: [{ id: 'two-sum', kind: 'solve', g: 3, e: 20, prev: null, at: k }] }; return s; }, until = (s, k) => { const n = E.catchUp(s, auto, day(k)); return n ? n - E.num(day0) : 0; };
+  assert.deepEqual([until(at(0, 1, 2), 3), until(at(0, 3), 4), until(at(0, 2, 4, 6), 7), until(at(0), 5), until(at(0, 5), 9), until(at(0), 30)], [0, 0, 0, 18, 18, 43]); assert.equal(E.catchUp(blank(), auto, day(30)), 0); assert.equal(E.catchUp(at(0), { ...auto, auto: false }, day(9)), 0);
+});
+test('the classics of every interview list belong to the interview level', () => {
+  const have = new Set(E.path({ goal: 2 }).flatMap(u => u.items.map(p => p.n))), list = [1, 121, 217, 238, 53, 152, 153, 33, 15, 11, 371, 191, 338, 268, 190, 70, 322, 300, 1143, 139, 39, 198, 213, 91, 62, 55, 133, 207, 417, 200, 128, 57, 56, 435, 206, 141, 21, 23, 19, 143, 73, 54, 48, 79, 3, 424, 76, 242, 49, 20, 125, 5, 647, 104, 100, 226, 124, 102, 297, 572, 105, 98, 230, 235, 208, 211, 212, 347, 295, 42, 127, 146];
+  assert.deepEqual(list.filter(n => !have.has(n)), []); const seen = new Set(); for (const u of E.path({ goal: 4 })) { if (u.first) seen.add(u.topic); assert.ok(seen.has(u.topic)); }
 });
 test('the note says what was missed and what it means', () => {
   let s = blank(); for (let k = 0; k < 6; k++) s = work(s, auto, E.add(day0, k)); assert.deepEqual([E.news(s, auto, E.add(day0, 6)).missed, E.news(s, auto, E.add(day0, 6)).open.length], [0, 0]);

@@ -70,7 +70,7 @@
     for (const el of root.querySelectorAll('[data-write]')) { if (el._ed) continue; const k = el.dataset.write; editors[k] = DR.editor(el, { text: text(k), label: `${part(k).c.name}, from memory`, input: v => { const b = box(k); b.text = v; b.at = b.at || Date.now(); }, run: () => check(k), check: () => check(k), focus: () => DR.py.warm() }); }
   };
   DR.py.watch(() => { if (live && A.ready) A.render(); });
-  const restart = k => { const old = box(k); ui('write')[k] = {}; if (pen(k)) pen(k).set(begin(k)); A.render(); if (old.text !== undefined && old.text !== begin(k)) U.toast('The outline is empty again.', { label: 'Undo', action: () => { ui('write')[k] = old; if (pen(k)) pen(k).set(old.text); A.render(); } }); };
+  const restart = k => { const old = box(k); if (old.text === undefined || old.text === begin(k)) U.toast('There is nothing of yours in the editor yet.'); ui('write')[k] = {}; if (pen(k)) pen(k).set(begin(k)); A.render(); if (old.text !== undefined && old.text !== begin(k)) U.toast('The outline is empty again.', { label: 'Undo', action: () => { ui('write')[k] = old; if (pen(k)) pen(k).set(old.text); A.render(); } }); };
 
   /* ---------- questions out loud ---------- */
   /* What was answered how well is one small document, so that it is saved wherever the notes are: { 'topic/question': 1 | 2 | 3 } */

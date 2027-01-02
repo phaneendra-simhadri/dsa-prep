@@ -17,8 +17,8 @@
   A.views.problems = {
     title: 'Problems',
     draw() {
-      const f = A.ui.find, q = (f.q || '').trim().toLowerCase(), show = f.show || 'all', n = f.n || 60, inNote = p => q.length > 2 && noted(p).toLowerCase().includes(q);
-      let v = all().filter(p => (!f.topic || p.k === f.topic) && (f.level === 'any' || (f.level ? p.l === +f.level : q || f.topic || p.l <= A.cfg.goal || card(p) || noted(p))) && (!f.d || p.d === +f.d) && (!q || String(p.n) === q || p.t.toLowerCase().includes(q) || E.lesson(p.k).name.toLowerCase().includes(q) || inNote(p)));
+      const f = A.ui.find, q = (f.q || '').trim().toLowerCase(), show = f.show || 'all', n = f.n || 60, words = q.split(/\s+/), fits = p => { const t = (p.t + ' ' + E.lesson(p.k).name).toLowerCase(); return words.every(w => t.includes(w)); }, inNote = p => q.length > 2 && noted(p).toLowerCase().includes(q);
+      let v = all().filter(p => (!f.topic || p.k === f.topic) && (f.level === 'any' || (f.level ? p.l === +f.level : q || f.topic || p.l <= A.cfg.goal || card(p) || noted(p))) && (!f.d || p.d === +f.d) && (!q || String(p.n) === q || fits(p) || inNote(p)));
       const counts = new Map(STATES.map(([k]) => [k, v.filter(p => inState(p, k)).length])); v = v.filter(p => inState(p, show));
       if (f.sort === 'number') v = v.slice().sort((a, b) => a.n - b.n); else if (f.sort === 'faded') { const r = p => { const c = card(p); return c && c.S ? E.recallOn(c, A.day) : 2; }; v = v.slice().sort((a, b) => r(a) - r(b)); }
       A.found = v.map(p => p.s);   // the order for "next problem"

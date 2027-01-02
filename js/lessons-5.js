@@ -90,7 +90,7 @@ DR.lessons.push({
   ],
   code: [{
     name: 'Union-find with both tricks',
-    note: 'unite returns false when the two were already together, which is your cycle test.',
+    note: 'unite returns False when the two were already together, which is your cycle test.',
     py: String.raw`class DSU:
     def __init__(self, n):
         self.parent = list(range(n))

@@ -134,7 +134,7 @@ DR.lessons.push({
   steps: [
     "Name the items, the capacity, and the value you track (possible, count, best).",
     "Used once: loop the capacity **downwards**. Unlimited: **upwards**.",
-    "Set the start: `can[0] = true`, `ways[0] = 1`, or `best[0] = 0` and infinity elsewhere.",
+    "Set the start: `can[0] = True`, `ways[0] = 1`, or `best[0] = 0` and infinity elsewhere.",
     "Check parity or impossible targets before you start."
   ],
   cost: [['Time', 'O(items × capacity)'], ['Space', 'O(capacity)'], ['Two capacities', 'O(items × a × b)']],

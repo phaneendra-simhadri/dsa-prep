@@ -241,7 +241,7 @@ def fib(n):
   quiz: [
     ["Recursion goes n levels deep and allocates nothing. How much memory does it use?", ["O(1)", "O(log n)", "O(n)"], 2, "Every waiting call keeps a frame on the call stack."],
     ["Naive fib(40) is slow because…", ["The numbers are big", "The same values are computed millions of times", "Recursion is always slow"], 1, "There are only 41 different inputs, but hundreds of millions of calls."],
-    ["power(x, n) calls itself once with n / 2. How many calls are made?", ["About n", "About log n", "About n / 2"], 1, "The exponent is halved each time."]
+    ["power(x, n) calls itself once with n // 2. How many calls are made?", ["About n", "About log n", "About n / 2"], 1, "The exponent is halved each time."]
   ]
 });
 

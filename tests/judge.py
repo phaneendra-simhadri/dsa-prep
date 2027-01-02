@@ -550,3 +550,42 @@ def design_circular_queue(ops, a):
         if f == 'enQueue' and not full: v.append(p[0])
         if f == 'deQueue' and v: v.pop(0)
     return out
+
+# the classics
+def trapping_rain_water(v): return sum(max(0, min(max(v[:i + 1]), max(v[i:])) - x) for i, x in enumerate(v))
+def minimum_window_substring(s, t): return min([r for r in runs(s) if not Counter(t) - Counter(r)], key=len, default='')
+def binary_tree_maximum_path_sum(v):
+    n = nodes(tree(v)); near = {id(x): [y for y in (x.left, x.right) if y] for x in n}
+    for x in n:
+        for y in list(near[id(x)]):
+            if y in (x.left, x.right): near[id(y)].append(x)
+    def go(x, seen): return x.val + max([0] + [go(y, seen | {id(y)}) for y in near[id(x)] if id(y) not in seen])
+    return max(go(x, {id(x)}) for x in n)
+def serialize_and_deserialize_binary_tree(v): return v
+def find_median_from_data_stream(ops, a):
+    v, out = [], [None]
+    for f, p in zip(ops[1:], a[1:]):
+        v = sorted(v + p); out.append(None if f == 'addNum' else (v[len(v) // 2] + v[(len(v) - 1) // 2]) / 2)
+    return out
+def merge_k_sorted_lists(v): return sorted(sum(v, []))
+def word_ladder(a, b, v):
+    now, n = {a}, 1
+    while now and n < 30:
+        if b in now: return n
+        now = {w for w in v for x in now if sum(c != d for c, d in zip(w, x)) == 1}; n += 1
+    return 0
+def implement_trie_prefix_tree(ops, a):
+    v, out = [], [None]
+    for f, p in zip(ops[1:], a[1:]):
+        if f == 'insert': v += p
+        out.append(None if f == 'insert' else p[0] in v if f == 'search' else any(w.startswith(p[0]) for w in v))
+    return out
+def design_add_and_search_words_data_structure(ops, a):
+    v, out = [], [None]
+    for f, p in zip(ops[1:], a[1:]):
+        if f == 'addWord': v += p
+        out.append(None if f == 'addWord' else any(re.fullmatch(p[0], w) for w in v))
+    return out
+def word_search_ii(b, v):
+    def way(w, c, used): return not w or any(b[y][x] == w[0] and (y, x) not in used and (c is None or abs(c[0] - y) + abs(c[1] - x) == 1) and way(w[1:], (y, x), used | {(y, x)}) for y in range(len(b)) for x in range(len(b[0])))
+    return [w for w in v if way(w, None, frozenset())]

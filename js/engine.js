@@ -72,13 +72,13 @@
   /* ---------- the path ---------- */
   E.LEVELS = [null,
     { name: 'Foundations', what: 'Every core data structure and pattern, from zero. Enough for online tests and first interviews.' },
-    { name: 'Interview ready', what: 'Graphs, heaps, backtracking and dynamic programming. The level most software interviews ask for.' },
+    { name: 'Interview ready', what: 'Graphs, heaps, backtracking, tries and dynamic programming, with the classics that every interview list has. The level most software interviews ask for.' },
     { name: 'Top product companies', what: 'Harder variations and advanced topics, for the most selective interviews.' },
     { name: 'Contest level', what: 'Segment trees, bitmask DP and number theory, for competitive programming.' }
   ];
   E.ORDER = [null,
     'bigo arrays hashing strings two-pointers sliding-window prefix-sums sorting binary-search stacks-queues linked-lists recursion trees bst bits greedy',
-    'arrays matrix two-pointers sliding-window hashing strings prefix-sums binary-search monotonic-stack stacks-queues linked-lists backtracking trees bst heaps greedy intervals graphs topological-sort dp-1d dp-grid knapsack dp-strings bits math sorting recursion design',
+    'arrays matrix two-pointers sliding-window hashing strings prefix-sums binary-search monotonic-stack stacks-queues linked-lists backtracking trees bst heaps tries greedy intervals graphs topological-sort dp-1d dp-grid knapsack dp-strings bits math sorting recursion design',
     'sliding-window monotonic-stack tries union-find binary-search heaps shortest-paths graphs topological-sort dp-states dp-1d dp-grid knapsack dp-strings dp-intervals dp-trees trees bst backtracking greedy intervals stacks-queues linked-lists arrays prefix-sums two-pointers sorting strings spanning-trees string-matching game-theory math design bits matrix recursion',
     'range-queries dp-bitmask binary-lifting number-theory graphs shortest-paths union-find spanning-trees topological-sort tries string-matching dp-1d dp-grid knapsack dp-strings dp-states dp-intervals dp-trees heaps monotonic-stack intervals sliding-window prefix-sums binary-search stacks-queues backtracking greedy bits trees design game-theory'
   ].map(x => x && x.split(' '));
@@ -104,17 +104,19 @@
   E.problem = slug => { if (!problemMap.size) for (const p of DR.problems) problemMap.set(p.s, p); return problemMap.get(slug); };
 
   /* ---------- time estimates, adjusted to how long this person really takes ---------- */
-  const NEW = [0, 20, 35, 55], AGAIN = [0, 8, 12, 18];
+  const NEW = [0, 20, 35, 55], AGAIN = [0, 8, 12, 18], SAY = [0, 4, 6, 9];
+  /** Solved well at least twice, and the last time too: from now on a revision is saying the plan, not writing the code again. */
+  E.sayOnly = card => { const l = card && card.log || []; return l.length > 1 && l[l.length - 1].g > 2 && l.filter(e => e.g > 2).length > 1; };
   E.pace = state => {
     const r = [];
     for (const s in state.p) { const p = E.problem(s), first = state.p[s].log && state.p[s].log[0]; if (p && first && first.m >= 2) r.push(first.m / NEW[p.d]); }
     if (r.length < 5) return 1;
     r.sort((a, b) => a - b); return clamp(r[r.length >> 1], 0.6, 1.6);
   };
-  E.minutes = (kind, id, pace) => {
+  E.minutes = (kind, id, pace, say) => {
     if (kind === 'learn') return E.lesson(id).min;
     if (kind === 'recall') return 5;
-    const d = E.problem(id).d; return kind === 'solve' ? Math.round(NEW[d] * (pace || 1) / 5) * 5 : AGAIN[d];
+    const d = E.problem(id).d; return kind === 'solve' ? Math.round(NEW[d] * (pace || 1) / 5) * 5 : (say ? SAY : AGAIN)[d];
   };
 
   /* ---------- the daily plan ---------- */
@@ -139,6 +141,12 @@
       out.push({ day: key, meant, did, own, off: !!(r && r.off), any: !!(r && r.entries && r.entries.length), full: did > 0 && !(r && r.stop) && E.dayShare(state, key) >= 1 });
     }
     return out;
+  };
+  /** After a break of four or more study days, revisions get most of the time for up to two weeks. Returns the last day of that, or 0. */
+  E.catchUp = (state, cfg, day) => {
+    let run = 0, until = 0; if (!cfg.auto || !Object.keys(state.d).some(k => k < day && (state.d[k].entries || []).length)) return 0;
+    for (const d of E.past(state, cfg, day)) { if (d.any) run = 0; else if (d.meant && ++run >= BREAK) until = E.num(d.day) + 14; }
+    return until;
   };
   /** The share of the study time that fits right now. One bad day changes little, several in a row a lot, and every finished day brings some of it back. */
   E.tempo = (state, cfg, day) => {
@@ -177,9 +185,9 @@
     }
     return q;
   };
-  /** Day by day from `from`, assuming revisions go well. Day `from` itself is planned from the same rules. */
+  /** Day by day from `from`, with as many mistakes as the memory model and MISS expect. Day `from` itself is planned from the same rules. */
   E.simulate = (state, cfg, from, opts = {}) => {
-    const { keep, share } = load(cfg), pace = opts.pace || E.pace(state), scale = opts.scale || 1, stuck = opts.stuck || {}, not = new Set(opts.not || []); let ease = opts.ease || 1, heap = !!cfg.auto;
+    const { keep, share } = load(cfg), pace = opts.pace || E.pace(state), scale = opts.scale || 1, stuck = opts.stuck || {}, not = new Set(opts.not || []); let ease = opts.ease || 1, heap = E.catchUp(state, cfg, from), slips = 0; const firsts = [0, 0, 0, 0];
     const start = E.num(from), maxDays = opts.maxDays || 1100, minDays = opts.minDays || 1;
     const stopNew = cfg.target ? E.num(cfg.target) - (cfg.sprint || 0) : Infinity;
     let queue = slower(E.queue(state, cfg, pace), stuck); if (opts.trim) queue = queue.filter(q => q.kind === 'learn' || E.problem(q.id).e).concat(queue.filter(q => q.kind !== 'learn' && !E.problem(q.id).e));
@@ -187,7 +195,7 @@
     const buckets = new Map(), days = [], unitEnd = {}, levelEnd = {};
     let backlog = [], qi = 0, finish = queue.length + later1.length ? null : start - 1;
     const later = (c, n) => { const b = buckets.get(n); b ? b.push(c) : buckets.set(n, [c]); };
-    const enter = (kind, id, card) => { const due = E.num(card.due), c = { kind, id, S: card.S, D: card.D, last: E.num(card.last), due, m: E.minutes(kind, id) }; if (kind === 'recall' && stuck[id] && card.last <= stuck[id]) c.now = 1; due <= start || c.now ? backlog.push(c) : later(c, due); };
+    const enter = (kind, id, card) => { const due = E.num(card.due), c = { kind, id, S: card.S, D: card.D, last: E.num(card.last), due, good: (card.log || []).filter(e => e.g > 2).length, m: E.minutes(kind, id, 0, E.sayOnly(card)) }; if (kind === 'recall' && stuck[id] && card.last <= stuck[id]) c.now = 1; due <= start || c.now ? backlog.push(c) : later(c, due); };
     for (const s in state.p) if (state.p[s].due && !state.p[s].skip && E.problem(s)) enter('revise', s, state.p[s]);
     for (const t in state.t) if (state.t[t].due && E.lesson(t)) enter('recall', t, state.t[t]);
     for (let n = start; n - start < maxDays; n++) {
@@ -198,8 +206,8 @@
       const items = [], open = n < stopNew && qi < queue.length; let used = 0;
       if (budget > 0) {
         if (backlog.length > 1) { for (const c of backlog) c.age = c.now ? 1e9 : (n - c.last) / c.S; backlog.sort((a, b) => b.age - a.age || a.due - b.due); }   // most faded first
-        if (heap && backlog.reduce((s, c) => s + c.m, 0) <= PILE * budget * share) heap = false;
-        const cap = open ? budget * (heap ? Math.max(share, 0.75) : share) : budget + 5, rest = [];   // a pile that is there at the start gets most of the day until it is small
+        if (heap && (n > heap || backlog.reduce((s, c) => s + c.m, 0) <= PILE * budget * share)) heap = 0;
+        const most = budget * (heap ? Math.max(share, 0.75) : share), cap = open ? Math.min(most, Math.max(budget / 4, budget + 10 - queue[qi].m)) : budget + 5, rest = [];   // after a break revisions get most of the day. A long new problem gets the room it needs
         for (const c of backlog) (items.length === 0 || used + c.m <= cap) ? (items.push(c), used += c.m) : rest.push(c);
         backlog = rest;
         let fresh = 0;
@@ -214,15 +222,18 @@
       }
       if (wait.length) backlog = backlog.concat(wait);
       days.push({ n, budget, used, items: items.map(c => ({ kind: c.kind, id: c.id, m: c.m, unit: c.unit })) });
-      for (const c of items) {                                         // assume it went well, and book the next review
-        const card = c.kind === 'solve' || c.kind === 'learn' ? E.step(null, 3, 0) : E.step(c, 3, n - c.last), due = n + Math.max(2, rawGap(card.S, keep));
+      for (const c of items) {                                         // book the next review. Some things go wrong, as often as the memory model and experience say
+        const fresh = c.kind === 'solve' || c.kind === 'learn', d = c.kind === 'solve' ? E.problem(c.id).d : 0; let bad = false;
+        if (fresh) { firsts[d] += MISS[d]; if (firsts[d] >= 1) { firsts[d]--; bad = true; } } else { slips += 1 - E.recall(n - c.last, c.S); if (slips >= 1) { slips--; bad = true; } }
+        const card = E.step(fresh ? null : c, bad ? 1 : 3, fresh ? 0 : n - c.last), due = n + (bad ? 1 : Math.max(2, rawGap(card.S, keep))), good = (c.good || 0) + !bad;
         const kind = c.kind === 'solve' ? 'revise' : c.kind === 'learn' ? 'recall' : c.kind;
-        later({ kind, id: c.id, S: card.S, D: card.D, last: n, due, m: E.minutes(kind, c.id) }, due);
+        later({ kind, id: c.id, S: card.S, D: card.D, last: n, due, good, m: E.minutes(kind, c.id, 0, good > 1 && !bad) }, due);
       }
       if (n - start + 1 >= minDays && (qi === queue.length && (n > start || !later1.length) || n >= stopNew)) break;
     }
     return { days, finish, left: queue.length - qi, total: queue.length, unitEnd, levelEnd, pace, rest: queue.slice(qi) };
   };
+  const BREAK = 4, MISS = [0, 0.1, 0.25, 0.35];                        // MISS: how often a new problem does not work out at first, by difficulty
   const PILE = 4;                                                      // days of revision that count as a pile
   /** With a target date that not everything fits before, the essential problems come first. */
   let known = null;
@@ -273,8 +284,8 @@
     let i = past.length - 1; while (i >= 0 && !past[i].any) { if (past[i].meant) out.missed++; i--; }
     const last = i >= 0 ? past[i].day : past[0].day, plan = E.todayPlan(base, cfg, last); out.last = last; out.none = i < 0;
     if (E.diff(last, day) <= 28) { out.open = plan.items.filter(x => !x.entry).concat(plan.moved); if (out.missed || out.open.length) { const f = c => E.simulate(c.s, cfg, c.d, { ease: 1 }).finish; out.was = E.forecast(base, cfg, last, { ease: 1 }).finish; out.now = f({ s: base, d: day }); } }
-    let due = 0, n = 0; for (const s in base.p) { const c = base.p[s]; if (c.due && c.due <= day && !c.skip && E.problem(s)) { due += E.minutes('revise', s); n++; } } for (const t in base.t) if (base.t[t].due && base.t[t].due <= day && E.lesson(t)) { due += 5; n++; }
-    const time = budgetOn(state, cfg, E.num(day), E.tempo(state, cfg, day)), part = Math.max(load(cfg).share, 0.75); if (cfg.auto && time && due > PILE * time * load(cfg).share) out.pile = { n, days: Math.ceil(due / (time * part)) };
+    let due = 0, n = 0; for (const s in base.p) { const c = base.p[s]; if (c.due && c.due <= day && !c.skip && E.problem(s)) { due += E.minutes('revise', s, 0, E.sayOnly(c)); n++; } } for (const t in base.t) if (base.t[t].due && base.t[t].due <= day && E.lesson(t)) { due += 5; n++; }
+    const time = budgetOn(state, cfg, E.num(day), E.tempo(state, cfg, day)), part = Math.max(load(cfg).share, 0.75); const end = E.catchUp(base, cfg, day); if (end >= E.num(day) && time && due > PILE * time * load(cfg).share) out.pile = { n, days: Math.min(Math.ceil(due / (time * part)), end - E.num(day) + 1) };
     return out;
   };
 

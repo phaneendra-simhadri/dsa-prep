@@ -4,7 +4,7 @@ DR.lessons.push({
   line: 'Grid questions are index questions: say how (row, column) moves, and the code writes itself.',
   idea: [
     "A matrix is an array of rows. The algorithms are usually simple, and the difficulty is keeping the indices straight. So name them `r` and `c`, never `i` and `j`, and write down the size of each one.",
-    "Learn the useful invariants. Along a diagonal going down and right, `r - c` is constant. Along the other diagonal, `r + c` is constant. A cell's 3 × 3 box is `(r / 3, c / 3)`. A flat index `i` maps to row `i / n` and column `i % n`.",
+    "Learn the useful invariants. Along a diagonal going down and right, `r - c` is constant. Along the other diagonal, `r + c` is constant. A cell's 3 × 3 box is `(r // 3, c // 3)`. A flat index `i` maps to row `i // n` and column `i % n`.",
     "Transformations combine. Rotating by 90 degrees is a transpose followed by reversing every row. Two easy steps beat one confusing formula.",
     "For walks such as a spiral, keep four walls and move them inward as you finish each side. For neighbours, keep a small list of directions and loop over it, instead of writing four nearly equal blocks."
   ],
@@ -61,7 +61,7 @@ DR.lessons.push({
   quiz: [
     ["Which value stays the same along a diagonal that goes down and to the right?", ["r + c", "r - c", "r × c"], 1, "Both grow by one at each step, so their difference is fixed."],
     ["Rows and columns are sorted. Where should a staircase search start?", ["Top left", "Top right", "The middle"], 1, "From there, left is smaller and down is larger, so every comparison removes a row or a column."],
-    ["A grid has 4 rows and 6 columns. Where is flat index 15?", ["Row 2, column 3", "Row 3, column 2", "Row 2, column 4"], 0, "15 / 6 = 2 and 15 % 6 = 3."]
+    ["A grid has 4 rows and 6 columns. Where is flat index 15?", ["Row 2, column 3", "Row 3, column 2", "Row 2, column 4"], 0, "15 // 6 = 2 and 15 % 6 = 3."]
   ]
 });
 

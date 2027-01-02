@@ -14,7 +14,7 @@
   /** Four answers with the day each one brings the work back. */
   A.rating = (x, o) => {
     const tip = isTopic(x) || !A.desk() ? null : A.suggest(x.id), prev = A.card(x), t = prev && prev.last ? Math.max(0, E.diff(prev.last, A.day)) : 0, gaps = E.gaps(prev && prev.S ? prev : null, t, A.cfg), used = !isTopic(x) && (A.ui.hints[x.id] || 0) >= 2, ms = A.spent(x.id), typed = A.ui.minutes[x.id];
-    return html`<div class="rate" role="group" aria-label="${o && o.ask || 'How did it go?'}"><div class="rate-top"><h4>${o && o.ask || 'How did it go?'}</h4>${isTopic(x) ? '' : html`<label class="mins">Minutes<input inputmode="numeric" data-input="minutes" data-id="${x.id}" value="${typed !== undefined ? typed : ms || ''}" placeholder="${E.minutes(x.kind === 'solve' ? 'solve' : 'revise', x.id, 1)}" maxlength="3" autocomplete="off"></label>`}</div>
+    return html`<div class="rate" role="group" aria-label="${o && o.ask || 'How did it go?'}"><div class="rate-top"><h4>${o && o.ask || 'How did it go?'}</h4>${isTopic(x) ? '' : html`<label class="mins">Minutes<input inputmode="numeric" data-input="minutes" data-id="${x.id}" value="${typed !== undefined ? typed : ms || ''}" placeholder="${E.minutes(x.kind === 'solve' ? 'solve' : 'revise', x.id, 1, E.sayOnly(prev))}" maxlength="3" autocomplete="off"></label>`}</div>
       <div class="rates">${RATE[box(x)].map((r, g) => r && html`<button type="button" class="rate-btn g${g}${tip && tip[0] === g ? ' tip' : ''}" data-do="rate" data-kind="${x.kind}" data-id="${x.id}" data-g="${g}"><b>${r[0]}</b><span>${r[1]}</span><small>${U.gap(gaps[g - 1]).replace(/^in /, 'Again in ').replace(/^tomorrow/, 'Again tomorrow')}</small></button>`)}</div>${tip ? html`<p class="note">${tip[1]}, so <b>${RATE.p[tip[0]][0]}</b> fits best.</p>` : used ? html`<p class="note">You read the approach, so <b>With help</b> is the honest answer. The app plans better with honest answers.</p>` : ''}</div>`;
   };
   const doneLine = (x, e) => { const c = A.card(x); return html`<div class="done-line"><span class="done-what">${icon('check', 18)}<span><b>${RATE[box(x)][e.g][0]}</b>${e.m ? ` in ${U.time(e.m)}` : ''}.${c && c.due ? html` Next time ${U.near(c.due, A.day)}.` : ''}</span></span><button type="button" class="text-btn" data-do="undo" data-day="${A.day}" data-at="${e.at}">Undo</button></div>`; };
@@ -22,10 +22,11 @@
 
   /** One task that does not fit today. Only for what is really planned for today. */
   const later = x => A.route.name === 'today' && A.plan().items.some(y => E.key(y) === E.key(x)) ? html`<button type="button" class="text-btn" data-do="not-today" data-id="${E.key(x)}">Not today</button>` : '';
+  const before = x => x.entry ? x.entry.prev : A.card(x);                // the card as it was when the task began
   A.solvePanel = (x, o) => {
     const p = E.problem(x.id), full = o && o.full, bench = A.desk() && A.tested(p.s);
     return html`<div class="work" data-key="w-${x.kind}-${x.id}">${full && bench ? '' : html`<p class="gist">${rich(p.g)}</p>`}
-      ${x.kind === 'revise' ? html`<p class="how">Say the idea and its cost out loud first. If that works, write the code again without looking.</p>` : ''}
+      ${x.kind !== 'revise' ? '' : E.sayOnly(before(x)) ? html`<p class="how">You know this one well, so talking is enough: say the idea, the cost and the line where it goes wrong most easily. Write the code only if something is missing.</p>` : html`<p class="how">Say the idea and its cost out loud first. If that works, write the code again without looking.</p>`}
       <div class="work-go">${bench ? html`${full ? '' : html`<a class="btn" href="#p-${p.s}">${icon('code', 18)}${A.touched(p.s) && !x.entry ? 'Go on here' : 'Solve it here'}</a>`}${A.link(p, 'btn quiet')}` : A.link(p)}${clock(p.s)}${A.video(p)}${full ? '' : html`<a class="quiet-link" href="#p-${p.s}">Notes and history</a>${x.entry ? '' : later(x)}`}</div>
       ${A.ladder(p)}${x.entry ? html`${doneLine(x, x.entry)}${full ? A.onward(E.key(x)) : ''}` : A.rating(x)}</div>`;
   };

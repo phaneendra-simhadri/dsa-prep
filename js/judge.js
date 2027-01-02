@@ -3,7 +3,7 @@
  *
  * js/judge-1.js and the files after it describe the problems in a short notation, read by DR.judge():
  *   ## two-sum                                        the problem
- *   @ twoSum(nums: List[int], target: int) -> List[int]     its function, or  @ class MinStack
+ *   @ twoSum(nums: List[int], target: int) -> List[int]     its function, or  @ class MinStack  (with & and $: a class that is called once)
  *   > text                                            what exactly is asked
  *   * [2, 7, 11], 9 => [0, 1]                         an example: arguments => answer
  *   % ints(1, 8, -9, 9), ri(-9, 9)                    Python that makes small random arguments (the last line is their value)
@@ -26,7 +26,7 @@
         else if (k === '%') x.gen.push(v); else if (k === '!') { const i = v.indexOf(':'); x.big = [+v.slice(0, i), v.slice(i + 1).trim()]; } else if (k === '~') x.cmp = v.trim(); else if (k === '$') x.call = v.trim(); else if (k === '&') x.names = v.trim(); else if (k === '+') x.setup.push(v); else x.body.push(l);
       }
       const body = x.body.join('\n').replace(/^\n+/, ''), cls = /^class (\w+)/.exec(x.sig || ''); x.text = x.text.join(' '); x.gen = x.gen.join('\n'); x.setup = x.setup.join('\n');
-      if (cls) { x.klass = cls[1]; x.name = cls[1]; x.params = []; x.ret = ''; x.solution = body; }
+      if (cls) { x.klass = cls[1]; x.name = cls[1]; x.params = x.names ? x.names.split(', ').map(n => [n, '']) : []; x.ret = ''; x.solution = body; }
       else {
         const m = /^(\w+)\((.*)\) -> (.+)$/.exec(x.sig), params = []; let depth = 0, cur = '';
         for (const c of m[2] + ',') { if (c === '[') depth++; if (c === ']') depth--; if (c === ',' && !depth) { if (cur.trim()) { const i = cur.indexOf(':'); params.push([cur.slice(0, i).trim(), cur.slice(i + 1).trim()]); } cur = ''; } else cur += c; }
@@ -43,7 +43,7 @@
     return out.join('\n') + '\n';
   };
   /** The names shown above the examples of a problem. */
-  DR.spec = x => ({ name: x.name, params: x.params, ret: x.ret, klass: x.klass || '', examples: x.examples, gen: x.gen, big: x.big, cmp: x.cmp, call: x.call, setup: x.setup, solution: x.solution, seed: x.s });
+  DR.spec = x => ({ name: x.name, params: x.params, ret: x.ret, klass: x.params.length ? '' : x.klass || '', examples: x.examples, gen: x.gen, big: x.big, cmp: x.cmp, call: x.call, setup: x.setup, solution: x.solution, seed: x.s });
 
   /* ---------- the Python side: runs in a worker in the browser, and in tests/judge.mjs ---------- */
   DR.harness = String.raw`

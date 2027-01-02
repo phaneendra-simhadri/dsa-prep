@@ -116,7 +116,7 @@ DR.lessons.push({
     "A hash function turns a key into a box number. To look something up you compute the number and open that box, so you never scan. On average, insert, find and delete are all `O(1)`.",
     "A **set** remembers which things exist. A **map** remembers a fact about each thing: how often it appeared, where it was last seen, which group it belongs to.",
     "The classic move is to turn a search into a lookup. Two Sum with two loops asks, for each number, \"is my partner anywhere in the array?\". A map answers that at once, because everything seen so far is already filed away.",
-    "The creative part is choosing the **key**. For anagrams, the key is the sorted word or its letter counts. For cells in one Sudoku box, it is `(r / 3, c / 3)`. Whenever several things should be treated as equal, invent a key that makes them equal."
+    "The creative part is choosing the **key**. For anagrams, the key is the sorted word or its letter counts. For cells in one Sudoku box, it is `(r // 3, c // 3)`. Whenever several things should be treated as equal, invent a key that makes them equal."
   ],
   cues: [
     "\"Appears twice\", \"unique\", \"first non-repeating\": set or counts",
@@ -160,7 +160,7 @@ def group_anagrams(words):
   quiz: [
     ["In Two Sum, why look for the partner before inserting the current number?", ["It is faster", "So a number cannot pair with itself", "So the map stays sorted"], 1, "With target 6 and a single 3, inserting first would wrongly find 3 + 3."],
     ["Which key groups anagrams together?", ["The word's length", "The word's letters in sorted order", "The word's first letter"], 1, "All anagrams share the same sorted letters, and no other word does."],
-    ["The keys are lowercase letters. What is the best counter?", ["An array of 26 integers", "A tree map", "A sorted list"], 0, "A fixed array needs no hashing and has no worst case."]
+    ["The keys are lowercase letters. What is the best counter?", ["A list of 26 counters", "A sorted dictionary", "A sorted list"], 0, "A fixed array needs no hashing and has no worst case."]
   ]
 });
 

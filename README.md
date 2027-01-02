@@ -1,6 +1,6 @@
 # Skyline
 
-A study app for data structures and algorithms in Python, from zero to contest level. It plans every day, teaches 42 topics, links to 569 LeetCode problems and brings each one back for revision at the right time. 309 of the problems can be solved and tested right in the app.
+A study app for data structures and algorithms in Python, from zero to contest level. It plans every day, teaches 42 topics, links to 569 LeetCode problems and brings each one back for revision at the right time. 319 of the problems can be solved and tested right in the app.
 
 ## Open it
 
@@ -37,6 +37,8 @@ The plan adjusts itself, and Today says what changed and why.
 
 - What you did not finish comes first on the next day.
 - After several short days the plan gets lighter. When you finish your days again, it grows back.
+- After a break of four or more study days, most of your time goes to revision for up to two weeks. Otherwise revisions take about half, so something new comes every day.
+- The finish date already counts on mistakes: some problems will not work the first time, and some things you will forget.
 - If two problems of a topic go wrong, its lesson comes back first and its harder problems wait.
 - If your target date gets too close, the essential problems come first.
 - On Today you can also set the time for this one day, put a task off with "Not today", or stop early.
@@ -45,7 +47,7 @@ You can switch this off under **Plan**.
 
 ## Solving inside the app
 
-On a laptop, every problem page has a Python editor. For 309 problems of the first two levels it also has tests:
+On a laptop, every problem page has a Python editor. For 319 problems of the first two levels it also has tests:
 
 - **Run** tries the examples and inputs of your own.
 - **Check** tries about 120 more inputs and, where speed matters, a very large one. It shows the smallest input that breaks your code and explains errors in plain words.
@@ -123,7 +125,7 @@ There is nothing to build. The page loads the files in `js` in the order listed 
 - `js/scenes-1.js` to `scenes-3.js`: the dry runs
 - `js/bugs.js`: made by `tests/make-bugs.mjs`, so run that again after changing a template
 - `js/engine.js`: the daily plan, how it adjusts, the revision dates and the practice sessions
-- `js/judge-1.js` to `judge-5.js`: the problems with tests, and `js/judge.js`, which checks the answers
+- `js/judge-1.js` to `judge-6.js`: the problems with tests, and `js/judge.js`, which checks the answers
 - `js/python.js`, `js/editor.js`, `js/bench.js`: Python in the browser, the code editor, and everything around it
 - `js/tries.js`: a small call for every template
 - `js/trail.js`: Back and Forward, what comes before and after, the card and the keys

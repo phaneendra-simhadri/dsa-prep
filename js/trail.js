@@ -32,7 +32,7 @@
 
   /** The address has changed: a link was followed, or somebody went back or forward. */
   A.moved = () => {
-    const h = tidy(location.hash), m = mark(), was = T.at, before = now(), byLink = !!linked && Date.now() - linked.t < 1500; let k = -1, up = false; clearTimeout(late); note(); A.shut();
+    const h = tidy(location.hash), m = mark(), was = T.at, before = now(), byLink = !!linked && Date.now() - linked.t < 1500; let k = -1, up = false; clearTimeout(late); note(); if (A.shut) A.shut();
     if (asked && asked.h === h) { up = !!asked.up; if (up) T.list.splice(T.at, 0, { n: T.next++, h }); k = up ? T.at : T.list.indexOf(asked); }
     else if (m) k = T.list.findIndex(e => e.n === m.n && e.h === h);
     else if (!byLink) { const i = [T.at - 1, T.at + 1].find(j => T.list[j] && T.list[j].h === h); if (i !== undefined) k = i; }   // moved from outside, for example by the window around the page
